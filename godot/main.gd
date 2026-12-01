@@ -585,7 +585,8 @@ func draw_home() -> void:
 		var pic = image_button(field,rat_texture(r),point-Vector2(51,64),Vector2(102,112),select_rat.bind(i),"Крыса %s" % i)
 		rat_nodes[i] = pic
 		animate_rat(pic,i,not injured(r),not panel_open or i != selected)
-	icon_action(field,ATTACK_ICON,Vector2(90,388),Vector2(130,124),"Набег",go_raid)
+	var attack_button = image_button(field,ATTACK_ICON,Vector2(90,388),Vector2(130,124),go_raid,"Набег")
+	attack_button.set_meta("menu_icon",true)
 	var attack_caption = decorative_text("Атаковать!",17)
 	attack_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(attack_caption,field,Vector2(92,512),Vector2(126,26))
@@ -678,7 +679,11 @@ func draw_raid() -> void:
 		raid_buttons[i] = goal
 		var number = decorative_text(str(raid_values[i]),17)
 		place(number,field,p+Vector2(25,49),Vector2(29,22))
-	icon_action(field,BACK_BUTTON,Vector2(765,394),Vector2(128,115),"Вернуться в логово",go_home)
+	var back = image_button(field,BACK_BUTTON,Vector2(765,394),Vector2(128,115),go_home,"Вернуться в логово")
+	back.set_meta("menu_icon",true)
+	var back_caption = decorative_text("Назад",17)
+	back_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place(back_caption,field,Vector2(765,510),Vector2(128,26))
 	var loot = picture(field,BARREL,Vector2(867,281),Vector2(68,73))
 	var total = decorative_text(str(raid_cheese),22)
 	place(total,field,loot.position+Vector2(23,56),Vector2(54,27))
@@ -710,7 +715,11 @@ func draw_target_card() -> void:
 	var left = image_button(target_card,GOLD_ARROW,Vector2(-28,75),Vector2(49,53),cycle_raid_rat.bind(-1),"Предыдущая")
 	left.flip_h = true
 	image_button(target_card,GOLD_ARROW,Vector2(134,75),Vector2(49,53),cycle_raid_rat.bind(1),"Следующая")
-	image_button(target_card,GO_BUTTON,Vector2(31,151),Vector2(94,46),steal,"Вперёд!")
+	var go = image_button(target_card,GO_BUTTON,Vector2(31,151),Vector2(94,46),steal,"Вперёд!")
+	go.set_meta("menu_icon",true)
+	var go_caption = decorative_text("Вперёд!",17)
+	go_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place(go_caption,target_card,Vector2(31,156),Vector2(94,35))
 
 func change_raid_page(delta: int) -> void:
 	raid_page = clampi(raid_page+delta,0,int((data["rats"].size()-1)/5))
