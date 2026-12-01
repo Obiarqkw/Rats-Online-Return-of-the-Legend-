@@ -47,7 +47,7 @@ var notice: Label
 var background: Control
 var field: Control
 var details: VBoxContainer
-var actions: HBoxContainer
+var actions: GridContainer
 var next_refresh: float = 0.0
 var touch_target: BaseButton
 var touch_index: int = -1
@@ -71,6 +71,12 @@ var toast_tween: Tween
 var toast_panel: Panel
 var chance_panel: Control
 var press_visual: BaseButton
+var rat_panel: Panel
+var panel_open: bool = true
+var raid_enemy: TextureRect
+var raid_goal: TextureButton
+var motion_clock: float = 0.0
+const BODY_MOTION = preload("res://rat_motion.gdshader")
 
 # Screen touches have their own route; desktop mouse input still uses Godot GUI.
 func _input(event: InputEvent) -> void:
@@ -112,7 +118,10 @@ func register_touch(button: BaseButton, action: String) -> void:
 func set_pressed_visual(button: BaseButton, down: bool) -> void:
 	if not is_instance_valid(button):
 		return
-	button.modulate = Color(0.76,0.65,0.48,1.0) if down else Color.WHITE
+	button.modulate = Color(0.77,0.67,0.52,1.0) if down else Color.WHITE
+	if button.has_meta("menu_icon"):
+		button.pivot_offset = button.size * 0.5
+		button.scale = Vector2(0.92,0.92) if down else Vector2.ONE
 
 func decorative_text(text: String, font_size: int = 18) -> Label:
 	var l = label_for(text,font_size)
@@ -209,6 +218,7 @@ func _notification(what: int) -> void:
 			save_game()
 
 func _process(delta: float) -> void:
+	motion_clock += delta
 	next_refresh += delta
 	if next_refresh < 1.0:
 		return
@@ -235,25 +245,57 @@ func label_for(text: String, size: int = 18) -> Label:
 func button_for(text: String, callback: Callable) -> Button:
 	var b = Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(0, 45)
-	b.add_theme_font_size_override("font_size", 16)
-	b.add_theme_color_override("font_color",Color("#fff2bd"))
-	b.add_theme_color_override("font_pressed_color",Color("#ffdd84"))
-	b.add_theme_color_override("font_hover_color",Color.WHITE)
-	b.add_theme_color_override("font_outline_color",Color("#342016"))
+	b.custom_minimum_size = Vector2(83,48)
+	b.add_theme_font_size_override("font_size",13)
+	b.add_theme_color_override("font_color",Color("#fff3c9"))
+	b.add_theme_color_override("font_outline_color",Color("#241609"))
 	b.add_theme_constant_override("outline_size",3)
-	b.add_theme_stylebox_override("normal",button_style(Color("#81512c"),Color("#e2ae58")))
-	b.add_theme_stylebox_override("hover",button_style(Color("#a56d36"),Color("#ffe093")))
-	b.add_theme_stylebox_override("pressed",button_style(Color("#54381d"),Color("#bc8241")))
-	b.add_theme_stylebox_override("disabled",button_style(Color("#47403a"),Color("#776451")))
-	var icons = {"Набег":ATTACK_ICON,"Кормить":CHEESE_ONE,"Умения":PROPERTIES,"Сундук":BARREL,"Бочка":BARREL,"Собрать всё":CHEESE_TWO,"В логово":EXIT_ICON,"Вернуться в логово":EXIT_ICON,"За души":GRAY,"Лечить":WOUNDED,"Скрестить":ANGEL}
+	b.add_theme_stylebox_override("normal",button_style(Color("#65472a"),Color("#bd8c48"),2))
+	b.add_theme_stylebox_override("hover",button_style(Color("#93703e"),Color("#f5d17c"),2))
+	b.add_theme_stylebox_override("pressed",button_style(Color("#422a19"),Color("#e6b968"),2))
+	var icons = {"Набег":ATTACK_ICON,"Кормить":CHEESE_ONE,"Умения":PROPERTIES,"Сундук":BARREL,"Бочка":BARREL,"Собрать всё":CHEESE_TWO,"В логово":EXIT_ICON,"Вернуться в логово":EXIT_ICON,"За души":GRAY,"Лечить":WOUNDED,"Скрестить":ANGEL,"Воровство":THEFT_PANEL,"Добыча":CHEESE_TWO,"Защита":PROPERTIES,"Атака":ATTACK_ICON,"Назад":EXIT_ICON}
 	if icons.has(text):
 		b.icon = icons[text]
 		b.expand_icon = true
-		b.add_theme_constant_override("icon_max_width",24)
+		b.add_theme_constant_override("icon_max_width",27)
+	b.set_meta("menu_icon",true)
 	b.pressed.connect(callback)
 	register_touch(b,text)
 	return b
+
+func icon_action(parent: Control, tex: Texture2D, xy: Vector2, dimensions: Vector2, action: String, callback: Callable) -> TextureButton:
+	var btn = image_button(parent,tex,xy,dimensions,callback,action)
+	btn.set_meta("menu_icon",true)
+	var caption = decorative_text(action,13)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place(caption,parent,xy+Vector2(-12,dimensions.y-2),Vector2(dimensions.x+24,22))
+	return btn
+
+func animate_rat(pic: TextureButton, index: int, healthy: bool, moving: bool) -> void:
+	pic.pivot_offset = pic.size * 0.5
+	var mat = ShaderMaterial.new()
+	mat.shader = BODY_MOTION
+	mat.set_shader_parameter("phase",float(index)*1.71)
+	mat.set_shader_parameter("strength",0.0 if not healthy else 0.75)
+	mat.set_shader_parameter("walking",0.0)
+	pic.material = mat
+	if not healthy or not moving:
+		return
+	var origin = pic.position
+	var direction: float = -1.0 if index % 2 == 0 else 1.0
+	var walk = pic.create_tween().set_loops()
+	walk.tween_interval(1.7 + float(index%3)*0.45)
+	walk.tween_callback(func(): mat.set_shader_parameter("walking",1.0))
+	walk.tween_property(pic,"position",origin+Vector2(direction*24,-7),0.7).set_trans(Tween.TRANS_SINE)
+	walk.tween_callback(func(): mat.set_shader_parameter("walking",0.0))
+	walk.tween_interval(1.1)
+	walk.tween_callback(func(): mat.set_shader_parameter("walking",1.0))
+	walk.tween_property(pic,"position",origin,0.7).set_trans(Tween.TRANS_SINE)
+	walk.tween_callback(func(): mat.set_shader_parameter("walking",0.0))
+
+func toggle_rat_panel() -> void:
+	panel_open = not panel_open
+	rat_panel.visible = panel_open
 
 func panel_style() -> StyleBoxFlat:
 	var style = StyleBoxFlat.new()
@@ -324,44 +366,46 @@ func build_ui() -> void:
 	place(field, self, Vector2.ZERO, Vector2(960,540))
 	var hud = Control.new()
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	place(hud,self,Vector2(12,6),Vector2(936,72))
-	var resources = ["Сыр","Крысобаксы","Души","Эликсиры"]
+	place(hud,self,Vector2(12,6),Vector2(936,64))
 	for i in range(4):
-		var tile = Panel.new()
+		var tile = Control.new()
 		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tile.add_theme_stylebox_override("panel",panel_style())
-		place(tile,hud,Vector2(8+i*232,4),Vector2(222,60))
+		place(tile,hud,Vector2(12+i*174,4),Vector2(167,45))
 		if i < 2:
-			picture(tile,CHEESE_PANEL if i == 0 else BUCKS_PANEL,Vector2(5,4),Vector2(80,52))
+			picture(tile,CHEESE_PANEL if i == 0 else BUCKS_PANEL,Vector2(0,0),Vector2(165,43))
 		else:
-			var symbol = decorative_text("✦" if i == 2 else "♥",32)
+			var plaque = Panel.new()
+			plaque.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			plaque.add_theme_stylebox_override("panel",button_style(Color("#483723"),Color("#af8547"),2))
+			place(plaque,tile,Vector2(12,8),Vector2(143,31))
+			var symbol = decorative_text("✦" if i == 2 else "♥",24)
 			symbol.modulate = Color("#a6d9fc") if i == 2 else Color("#ff8eaf")
-			place(symbol,tile,Vector2(22,9),Vector2(46,45))
-		var caption = decorative_text(resources[i],15)
-		place(caption,tile,Vector2(82,5),Vector2(138,22))
-		var amount = decorative_text("0",24)
-		place(amount,tile,Vector2(82,26),Vector2(132,30))
+			place(symbol,tile,Vector2(18,6),Vector2(36,33))
+		var amount = decorative_text("0",20)
+		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		place(amount,tile,Vector2(53,7),Vector2(103,31))
 		resource_labels.append(amount)
-	header = decorative_text("",17)
-	place(header,hud,Vector2(0,66),Vector2(936,24))
-	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var bottom = Panel.new()
-	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom.add_theme_stylebox_override("panel",panel_style())
-	place(bottom,self,Vector2(12,410),Vector2(936,124))
-	profile_pic = picture(bottom,GRAY,Vector2(10,4),Vector2(76,65))
-	profile_title = decorative_text("",18)
-	place(profile_title,bottom,Vector2(91,5),Vector2(400,25))
-	profile_state = decorative_text("",15)
-	place(profile_state,bottom,Vector2(91,30),Vector2(400,25))
+	header = decorative_text("",15)
+	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	place(header,hud,Vector2(710,4),Vector2(216,42))
+	rat_panel = Panel.new()
+	rat_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rat_panel.add_theme_stylebox_override("panel",panel_style())
+	place(rat_panel,self,Vector2(550,360),Vector2(398,170))
+	profile_pic = picture(rat_panel,GRAY,Vector2(6,5),Vector2(59,63))
+	profile_title = decorative_text("",17)
+	place(profile_title,rat_panel,Vector2(70,7),Vector2(320,25))
+	profile_state = decorative_text("",13)
+	place(profile_state,rat_panel,Vector2(70,32),Vector2(320,26))
 	notice = decorative_text("",15)
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	place(notice,bottom,Vector2(500,6),Vector2(425,58))
-	actions = HBoxContainer.new()
+	place(notice,self,Vector2(102,458),Vector2(424,62))
+	actions = GridContainer.new()
+	actions.columns = 4
 	actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	actions.alignment = BoxContainer.ALIGNMENT_CENTER
-	actions.add_theme_constant_override("separation",4)
-	place(actions,bottom,Vector2(6,72),Vector2(924,46))
+	actions.add_theme_constant_override("h_separation",4)
+	actions.add_theme_constant_override("v_separation",4)
+	place(actions,rat_panel,Vector2(7,65),Vector2(384,99))
 	effects = Control.new()
 	effects.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	place(effects,self,Vector2.ZERO,Vector2(960,540))
@@ -470,7 +514,8 @@ func refresh() -> void:
 	page = int(selected / 6)
 	draw_room()
 	update_music()
-	header.text = "ВРАЖЕСКОЕ ЛОГОВО" if raiding else "ЛОГОВО  •  Уровень колонии %s" % (1 + floori(float(data.get("xp",0))/100.0))
+	header.text = "Набег" if raiding else "Логово  •  ур. %s" % (1 + floori(float(data.get("xp",0))/100.0))
+	rat_panel.visible = panel_open or raiding
 	var values = ["cheese","bucks","souls","elixirs"]
 	for i in range(4):
 		resource_labels[i].text = str(data[values[i]])
@@ -481,7 +526,7 @@ func refresh() -> void:
 	rat_nodes.clear()
 	clear_children(field)
 	clear_children(actions)
-	var spots = [Vector2(350,310),Vector2(540,335),Vector2(695,285),Vector2(210,335),Vector2(445,222),Vector2(595,220)]
+	var spots = [Vector2(350,325),Vector2(505,315),Vector2(680,282),Vector2(205,334),Vector2(425,210),Vector2(610,205)]
 	var start_index: int = selected if raiding else page * 6
 	var end_index: int = selected + 1 if raiding else mini(start_index + 6, rats.size())
 	for i in range(start_index, end_index):
@@ -510,12 +555,7 @@ func refresh() -> void:
 		place(tag,field,point+Vector2(-55,47),Vector2(110,24))
 		if i == selected:
 			tag.modulate = Color("#ffd15f")
-		if not injured(r) and not raiding:
-			var motion = pic.create_tween().set_loops()
-			var y: float = pic.position.y
-			var duration: float = 0.85 + 0.12 * (i % 3)
-			motion.tween_property(pic, "position:y", y-4, duration).set_trans(Tween.TRANS_SINE)
-			motion.tween_property(pic, "position:y", y, duration).set_trans(Tween.TRANS_SINE)
+		animate_rat(pic,i,not injured(r),not raiding and i != selected)
 	var r: Dictionary = rats[selected]
 	var state: String = "Ранена" if injured(r) else ("Голодна" if r["hungry"] else "Готова")
 	profile_pic.texture = rat_texture(r)
@@ -523,7 +563,8 @@ func refresh() -> void:
 	profile_state.text = state + "  |  Кормления: " + str(r["feeds"]) + "  |  Воровство: " + str(r["skills"][0])
 	notice.text = message
 	if raiding:
-		picture(field, BLACK, Vector2(730,170), Vector2(130,125))
+		raid_enemy = picture(field, BLACK, Vector2(730,170), Vector2(130,125))
+		raid_enemy.pivot_offset = raid_enemy.size * 0.5
 		var chance_card = Panel.new()
 		chance_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		chance_card.add_theme_stylebox_override("panel",panel_style())
@@ -534,11 +575,12 @@ func refresh() -> void:
 		if raid_result:
 			actions.add_child(button_for("Вернуться в логово", go_home))
 		else:
-			image_button(field, CHEESE, Vector2(650,290), Vector2(110,95), steal, "Украсть сыр")
+			raid_goal = image_button(field, CHEESE, Vector2(650,268), Vector2(110,86), steal, "Украсть сыр")
 			actions.add_child(button_for("Украсть сыр (%s%%)" % roundi(steal_chance(r)*100), steal))
 			actions.add_child(button_for("В логово", go_home))
 	else:
-		image_button(field, ATTACK_ICON, Vector2(22,330), Vector2(82,82), go_raid, "Набег")
+		icon_action(field,ATTACK_ICON,Vector2(20,365),Vector2(70,70),"Набег",go_raid)
+		icon_action(field,LIST_ICON,Vector2(20,255),Vector2(70,65),"Крысы",toggle_rat_panel)
 		var pending: int = int(data.get("pending_cheese",0))
 		if pending > 0:
 			if loot_open:
@@ -546,19 +588,24 @@ func refresh() -> void:
 				var amount: int = ceili(float(pending)/count)
 				for i in range(count):
 					var cheese_art = [CHEESE_ONE,CHEESE_TWO,CHEESE_THREE]
-					var piece = image_button(field,cheese_art[i%3],Vector2(440+i*70,160),Vector2(64,68),take_cheese.bind(amount),"Кусок сыра %s" % i)
+					var piece = image_button(field,cheese_art[i%3],Vector2(430+i*70,140),Vector2(64,68),take_cheese.bind(amount),"Кусок сыра %s" % i)
 					var pop = piece.create_tween()
-					piece.modulate.a = 0.35
-					pop.tween_property(piece,"modulate:a",1.0,0.24).set_delay(0.04*i)
+					var landing: Vector2 = piece.position
+					piece.position = Vector2(765,300)
+					piece.scale = Vector2(0.25,0.25)
+					piece.modulate.a = 0.5
+					pop.set_parallel(true)
+					pop.tween_property(piece,"position",landing,0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+					pop.tween_property(piece,"scale",Vector2.ONE,0.45)
+					pop.tween_property(piece,"modulate:a",1.0,0.24)
 				actions.add_child(button_for("Собрать всё",take_all_cheese))
 			else:
-				var barrel = image_button(field, BARREL, Vector2(745,304), Vector2(100,96), collect_barrel, "Собрать сыр")
+				var barrel = image_button(field, BARREL, Vector2(815,240), Vector2(100,96), collect_barrel, "Собрать сыр")
 				barrel.pivot_offset = barrel.size * 0.5
 				var bob = barrel.create_tween().set_loops()
 				bob.tween_property(barrel,"scale",Vector2(1.06,1.06),0.6)
 				bob.tween_property(barrel,"scale",Vector2.ONE,0.6)
 				actions.add_child(button_for("Бочка", collect_barrel))
-		actions.add_child(button_for("Набег", go_raid))
 		actions.add_child(button_for("Кормить", feed))
 		actions.add_child(button_for("Умения", skill_menu))
 		actions.add_child(button_for("Скрестить", breed))
@@ -574,6 +621,7 @@ func select_rat(i: int) -> void:
 	if raid_busy or raiding:
 		return
 	selected = i
+	panel_open = true
 	var r: Dictionary = data["rats"][selected]
 	message = "Выбрана крыса. " + ("Нажми «Кормить»." if r["hungry"] else ("Нажми «Лечить» или дождись восстановления." if injured(r) else "Можно отправить на набег."))
 	refresh()
@@ -595,6 +643,7 @@ func go_raid() -> void:
 		done("Сначала покорми крысу.")
 		return
 	raid_result = false
+	panel_open = true
 	raiding = true
 	done("Вражеское логово. Нажми на сыр, чтобы начать кражу.")
 
@@ -622,6 +671,9 @@ func steal() -> void:
 			node.disabled = true
 	if is_instance_valid(raid_rat):
 		var run = raid_rat.create_tween()
+		var mat = raid_rat.material as ShaderMaterial
+		if mat:
+			mat.set_shader_parameter("walking",1.0)
 		run.set_parallel(true)
 		run.tween_property(raid_rat,"position",Vector2(610,245),0.8).set_trans(Tween.TRANS_SINE)
 		raid_rat.pivot_offset = raid_rat.size * 0.5
@@ -629,7 +681,22 @@ func steal() -> void:
 		gait.tween_property(raid_rat,"rotation",-0.08,0.1)
 		gait.tween_property(raid_rat,"rotation",0.08,0.1)
 		await run.finished
+		if mat:
+			mat.set_shader_parameter("walking",0.0)
 	var success: bool = randf() < steal_chance(r)
+	if is_instance_valid(raid_enemy) and not success:
+		var attack = raid_enemy.create_tween()
+		attack.tween_property(raid_enemy,"position",Vector2(620,220),0.16)
+		attack.tween_property(raid_enemy,"position",Vector2(730,170),0.17)
+		await attack.finished
+	elif is_instance_valid(raid_goal):
+		raid_goal.hide()
+		var stolen = picture(effects,CHEESE_ONE,Vector2(650,250),Vector2(64,64))
+		var lift = stolen.create_tween()
+		lift.tween_property(stolen,"position",Vector2(600,180),0.19)
+		lift.tween_property(stolen,"modulate:a",0.0,0.12)
+		lift.tween_callback(stolen.queue_free)
+		await lift.finished
 	raid_busy = false
 	raid_result = true
 	if success:
@@ -663,6 +730,12 @@ func feed() -> void:
 	data["xp"] += 1
 	done("Крыса накормлена.")
 	flash_rat(Color("#ffd96a"))
+	var rat = rat_nodes.get(selected)
+	if is_instance_valid(rat):
+		var snack = picture(effects,CHEESE_ONE,rat.position+Vector2(56,44),Vector2(35,35))
+		var chew = snack.create_tween()
+		chew.tween_property(snack,"scale",Vector2(0.1,0.1),0.4)
+		chew.tween_callback(snack.queue_free)
 	effect_text("Сытость +",Vector2(300,210),Color("#ffe090"))
 
 func heal() -> void:

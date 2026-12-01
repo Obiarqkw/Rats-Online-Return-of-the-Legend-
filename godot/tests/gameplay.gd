@@ -40,6 +40,7 @@ func run_test() -> void:
 	check(game.resource_labels[0].text == str(game.data["cheese"]), "initial cheese HUD")
 	await tap("Крыса 1")
 	check(game.selected == 1, "touch selection")
+	check(game.rat_panel.visible, "selected rat panel visible")
 	await tap("Набег")
 	check(game.raiding, "touch raid navigation")
 	# Select a known random seed whose next roll succeeds.
@@ -49,7 +50,7 @@ func run_test() -> void:
 			seed(seed_value)
 			break
 	await tap("Украсть сыр")
-	await create_timer(1.0).timeout
+	await create_timer(1.6).timeout
 	check(game.raid_result and not game.raid_busy, "raid result")
 	check(int(game.data.get("pending_cheese",0)) > 0, "raid reward")
 	await tap("Вернуться в логово")
