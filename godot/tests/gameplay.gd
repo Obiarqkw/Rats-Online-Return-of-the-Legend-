@@ -88,6 +88,30 @@ func run_test() -> void:
 	await tap("Крыса 1")
 	await tap("За души")
 	check(game.data["rats"].size() == count + 1, "create rat")
+	# Build a synthetic resource pack using the bundled fallback icon, not proprietary APK art.
+	var pack = ZIPPacker.new()
+	var path = "user://test_original_assets.zip"
+	check(pack.open(path) == OK,"create test resource pack")
+	var sprite_defs = {}
+	var image = Image.create(32,32,false,Image.FORMAT_RGBA8)
+	image.fill(Color("#a88555"))
+	var png = image.save_png_to_buffer()
+	for key in game.PACK_LOADER.REQUIRED:
+		sprite_defs[key] = {"file":"sprites/"+key+".png"}
+		pack.start_file("sprites/"+key+".png")
+		pack.write_file(png)
+		pack.close_file()
+	pack.start_file("manifest.json")
+	pack.write_file(JSON.stringify({"schema":1,"sprites":sprite_defs}).to_utf8_buffer())
+	pack.close_file()
+	pack.close()
+	check(game.load_original_pack(path,false),"load validated local resource pack")
+	check(game.original_active,"original art enabled")
+	check(game.original_art.size() == game.PACK_LOADER.REQUIRED.size(),"all required textures loaded")
+	game.rebuild_original_ui()
+	await process_frame
+	check(game.resource_labels[0].text == str(game.data["cheese"]),"HUD still correct with asset pack")
+	DirAccess.remove_absolute(path)
 	if failed:
 		quit(1)
 	else:

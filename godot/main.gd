@@ -102,6 +102,103 @@ var raid_party: Array[int] = []
 var sound_on: bool = true
 var settings_open: bool = false
 var last_energy_tick: int = 0
+const PACK_LOADER = preload("res://original_pack.gd")
+const PACK_NAME = "The-Rats-original-assets.zip"
+const INSTALLED_PACK = "user://original_assets.zip"
+var original_art: Dictionary = {}
+var pack_dialog: FileDialog
+var hud_node: Control
+var original_active: bool = false
+
+func load_original_pack(path: String, persist: bool = true) -> bool:
+	var art: Dictionary = PACK_LOADER.read_pack(path)
+	if art.is_empty():
+		return false
+	if persist and path != INSTALLED_PACK and not test_mode:
+		var bytes: PackedByteArray = FileAccess.get_file_as_bytes(path)
+		var dest = FileAccess.open(INSTALLED_PACK,FileAccess.WRITE)
+		if dest == null:
+			return false
+		dest.store_buffer(bytes)
+		dest.close()
+	original_art = art
+	original_active = true
+	return true
+
+func detect_original_pack() -> void:
+	if test_mode:
+		return
+	if load_original_pack(INSTALLED_PACK,false):
+		return
+	if load_original_pack("res://original_assets.zip",false):
+		return
+	var dir = OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if not dir.is_empty():
+		load_original_pack(dir.path_join(PACK_NAME))
+
+func original(name: String, fallback: Texture2D) -> Texture2D:
+	return original_art.get(name,fallback) as Texture2D
+
+func original_texture(tex: Texture2D) -> Texture2D:
+	if not original_active:
+		return tex
+	var names = {
+		ATTACK_ICON:"attack_button",BACK_BUTTON:"back_button",GO_BUTTON:"go_button",
+		GOLD_ARROW:"arrow",FORWARD_ICON:"arrow",LIST_ICON:"rat_button",
+		PROPERTIES:"skills_button",COLLECTION_ICON:"collection_button",SHOP_ICON:"shop_button",
+		CLAN_ICON:"clan_button",CHEESE_PANEL:"cheese_counter",BUCKS_PANEL:"bucks_counter",
+		CHEESE:"cheese",CHEESE_ONE:"cheese",CHEESE_TWO:"cheese_loot",
+		CHEESE_THREE:"cheese_pack",CHEESE_FOUR:"cheese_pack",CHEESE_FIVE:"cheese_pack",
+		BARREL:"barrel",THEFT_PANEL:"chance"
+	}
+	return original(names.get(tex,""),tex)
+
+func portrait_art(r: Dictionary) -> Texture2D:
+	var keys = ["gray_icon","premium_icon","angel_icon","demon_icon","vampire_icon","joker_icon","ratman_icon"]
+	return original(keys[clampi(int(r["kind"]),0,keys.size()-1)],rat_texture(r))
+
+func show_pack_dialog() -> void:
+	if raiding or roster_open:
+		return
+	var dir = OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
+	if not dir.is_empty() and load_original_pack(dir.path_join(PACK_NAME)):
+		rebuild_original_ui()
+		notify("Оригинальные ресурсы подключены.")
+		return
+	if not is_instance_valid(pack_dialog):
+		pack_dialog = FileDialog.new()
+		pack_dialog.title = "Выбери The-Rats-original-assets.zip"
+		pack_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		pack_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		pack_dialog.filters = PackedStringArray(["*.zip ; Пакет ресурсов"])
+		pack_dialog.use_native_dialog = true
+		pack_dialog.file_selected.connect(pack_selected)
+		pack_dialog.visibility_changed.connect(pack_visibility_changed)
+		add_child(pack_dialog)
+	if not dir.is_empty() and DirAccess.dir_exists_absolute(dir):
+		pack_dialog.current_dir = dir
+	Input.emulate_mouse_from_touch = true
+	pack_dialog.popup_centered_ratio(0.85)
+
+func pack_visibility_changed() -> void:
+	Input.emulate_mouse_from_touch = pack_dialog.visible
+
+func pack_selected(path: String) -> void:
+	Input.emulate_mouse_from_touch = false
+	if load_original_pack(path):
+		rebuild_original_ui()
+		notify("Оригинальная графика загружена!")
+	else:
+		notify("ZIP не прочитан. Выбери пакет ресурсов, не APK.")
+
+func rebuild_original_ui() -> void:
+	for tile in hud_node.get_children():
+		for child in tile.get_children():
+			if child is TextureRect and child.has_meta("counter"):
+				child.texture = original(str(child.get_meta("counter")),child.texture)
+				child.show()
+	refresh()
+
 const ENERGY_MAX = 10
 const ENERGY_SECONDS = 300
 const ROAD_SIGN = preload("res://assets/road_wall.png")
@@ -114,6 +211,8 @@ const CHEESE_FIVE = preload("res://assets/cheese_five.png")
 
 # Screen touches have their own route; desktop mouse input still uses Godot GUI.
 func _input(event: InputEvent) -> void:
+	if is_instance_valid(pack_dialog) and pack_dialog.visible:
+		return
 	if not event is InputEventScreenTouch:
 		return
 	var touch := event as InputEventScreenTouch
@@ -233,6 +332,7 @@ func _ready() -> void:
 	randomize()
 	test_mode = "--gameplay-test" in OS.get_cmdline_user_args()
 	load_game()
+	detect_original_pack()
 	build_ui()
 	last_energy_tick = int(Time.get_unix_time_from_system())
 	restore_energy()
@@ -364,7 +464,7 @@ func place(node: Control, parent: Control, xy: Vector2, dimensions: Vector2) -> 
 
 func picture(parent: Control, tex: Texture2D, xy: Vector2, dimensions: Vector2) -> TextureRect:
 	var img = TextureRect.new()
-	img.texture = tex
+	img.texture = original_texture(tex)
 	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	img.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -385,6 +485,9 @@ func room_sprite(tex: Texture2D, rect: Rect2, center: Vector2, dimensions: Vecto
 
 func draw_room() -> void:
 	clear_children(background)
+	if original_active:
+		draw_original_room()
+		return
 	# Layout measured from the supplied 1280x720 recording, scaled to 960x540.
 	# Side and bottom black margins are part of the game scene, not card panels.
 	var floor_tex = ENEMY if raiding else HOME
@@ -399,6 +502,25 @@ func draw_room() -> void:
 	room_sprite(SIDE,Rect2(24,11,156,618),Vector2(180,214),Vector2(83,421))
 	room_sprite(SIDE,Rect2(24,11,156,618),Vector2(940,216),Vector2(73,421))
 	room_sprite(ROAD_WALL,Rect2(0,2,734,269),Vector2(608,421),Vector2(780,72))
+
+func draw_original_room() -> void:
+	# Original tiles are untrimmed atlas crops; use their true aspect ratio.
+	var floor: Texture2D = original("enemy_floor" if raiding else "floor",HOME)
+	for row in range(2):
+		for col in range(3):
+			var tile = TextureRect.new()
+			tile.texture = floor
+			tile.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tile.stretch_mode = TextureRect.STRETCH_SCALE
+			tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			place(tile,background,Vector2(205+col*246,122+row*150),Vector2(246,150))
+	var wall: Texture2D = original("enemy_wall" if raiding or home_room == 1 else "wall",WALL)
+	picture(background,wall,Vector2(201,6),Vector2(746,260))
+	var side: Texture2D = original("side",SIDE)
+	picture(background,side,Vector2(164,55),Vector2(84,371))
+	var right = picture(background,side,Vector2(901,55),Vector2(59,371))
+	right.flip_h = true
+	picture(background,original("front",ROAD_WALL),Vector2(202,384),Vector2(744,81))
 
 func restore_energy() -> bool:
 	var now: int = int(Time.get_unix_time_from_system())
@@ -510,7 +632,7 @@ func draw_roster() -> void:
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_theme_stylebox_override("panel",button_style(Color("#a68d62"),Color("#e9d7af") if raid_party.has(i) else Color("#675741"),4))
 		place(frame,field,xy,Vector2(76,85))
-		var portrait = image_button(field,rat_texture(r),xy+Vector2(6,5),Vector2(64,62),toggle_party.bind(i),"Отряд %s" % i)
+		var portrait = image_button(field,portrait_art(r),xy+Vector2(6,5),Vector2(64,62),toggle_party.bind(i),"Отряд %s" % i)
 		portrait.disabled = injured(r) or bool(r["hungry"])
 		var tag = decorative_text(("✓ " if raid_party.has(i) else "")+str(r["level"]),18)
 		tag.modulate = Color("#78f453") if raid_party.has(i) else Color.WHITE
@@ -535,6 +657,7 @@ func build_ui() -> void:
 	field.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	place(field, self, Vector2.ZERO, Vector2(960,540))
 	var hud = Control.new()
+	hud_node = hud
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	place(hud,self,Vector2(12,6),Vector2(936,64))
 	for i in range(4):
@@ -550,9 +673,13 @@ func build_ui() -> void:
 			plaque.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			plaque.add_theme_stylebox_override("panel",button_style(Color("#168e9b"),Color("#bd9d5a"),3))
 			place(plaque,tile,Vector2(38,12),Vector2(117,28))
-			picture(tile,ANGEL,Vector2(0,0),Vector2(55,52))
+			picture(tile,original("souls",ANGEL),Vector2(0,0),Vector2(55,52))
 		else:
 			tile.hide()
+		if i < 3:
+			var overlay = picture(tile,original(["cheese_counter","bucks_counter","souls_counter"][i],CHEESE_PANEL),Vector2(0,0),Vector2(165,56))
+			overlay.set_meta("counter",["cheese_counter","bucks_counter","souls_counter"][i])
+			overlay.visible = original_active
 		var amount = decorative_text("0",20)
 		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		place(amount,tile,Vector2(59,12),Vector2(97,34))
@@ -613,9 +740,9 @@ func build_ui() -> void:
 
 func image_button(parent: Control, tex: Texture2D, xy: Vector2, dimensions: Vector2, callback: Callable, hint: String) -> TextureButton:
 	var btn = TextureButton.new()
-	btn.texture_normal = tex
-	btn.texture_pressed = tex
-	btn.texture_hover = tex
+	btn.texture_normal = original_texture(tex)
+	btn.texture_pressed = btn.texture_normal
+	btn.texture_hover = btn.texture_normal
 	btn.ignore_texture_size = true
 	btn.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
 	btn.pressed.connect(callback)
@@ -711,7 +838,7 @@ func refresh() -> void:
 					node.disabled = true
 			draw_roster()
 		var r: Dictionary = rats[selected]
-		profile_pic.texture = rat_texture(r)
+		profile_pic.texture = portrait_art(r)
 		profile_title.text = TYPES[int(r["kind"])] + "  •  ур. " + str(r["level"])
 		profile_state.text = ("Ранена" if injured(r) else ("Голодна" if r["hungry"] else "Готова")) + "  | Кормления: " + str(r["feeds"]) + "  | Эликсиры: " + str(data["elixirs"])
 		if menu_mode == "skills":
@@ -770,10 +897,13 @@ func draw_home() -> void:
 	reference_icon(field,PROPERTIES,Vector2(644,455),Vector2(55,51),"Умения","Умения",open_skills)
 	reference_icon(field,COLLECTION_ICON,Vector2(706,455),Vector2(55,51),"Коллекции","Коллекция",open_collection)
 	reference_icon(field,SHOP_ICON,Vector2(768,455),Vector2(55,51),"Магазин","Магазин",open_shop)
-	reference_icon(field,BARREL,Vector2(830,455),Vector2(55,51),"Сундук","Сундук",daily)
+	reference_icon(field,original("chest_button",BARREL),Vector2(830,455),Vector2(55,51),"Сундук","Сундук",daily)
 	reference_icon(field,FORWARD_ICON,Vector2(892,455),Vector2(55,51),"Комната","Комната",switch_room.bind(1 if home_room == 0 else -1))
 	var sound_button = button_for("♪",toggle_sound)
 	place(sound_button,field,Vector2(12,476),Vector2(65,49))
+	var pack_button = button_for("Ресурсы" if not original_active else "APK ✓",show_pack_dialog)
+	pack_button.custom_minimum_size = Vector2(102,39)
+	place(pack_button,field,Vector2(12,420),Vector2(102,39))
 	var pending: int = int(data.get("pending_cheese",0))
 	if pending > 0:
 		if loot_open:
@@ -846,10 +976,13 @@ func draw_raid() -> void:
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_theme_stylebox_override("panel",button_style(Color("#ae9871"),Color("#f1dbab"),4))
 		place(frame,field,Vector2(12,y),Vector2(58,70))
-		var portrait = image_button(field,rat_texture(rats[i]),Vector2(17,y+5),Vector2(48,52),select_raid_rat.bind(i),"Выбрать крысу %s" % i)
+		var portrait = image_button(field,portrait_art(rats[i]),Vector2(17,y+5),Vector2(48,52),select_raid_rat.bind(i),"Выбрать крысу %s" % i)
 		var badge = decorative_text("✓" if raid_used.has(i) else str(rats[i]["level"]),20)
 		badge.modulate = Color("#7dff5e") if raid_used.has(i) else Color("#ffce93")
 		place(badge,field,Vector2(47,y+44),Vector2(31,28))
+		if original_active and raid_used.has(i):
+			badge.hide()
+			picture(field,original("tick",CHEESE),Vector2(42,y+43),Vector2(32,27))
 		portrait.disabled = raid_used.has(i) or injured(rats[i]) or bool(rats[i]["hungry"])
 	
 	for i in range(raid_points.size()):
@@ -897,7 +1030,7 @@ func draw_target_card() -> void:
 	var pct = decorative_text("%s%%" % roundi(steal_chance(r)*100),21)
 	pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(pct,meter,Vector2(0,0),Vector2(87,37))
-	picture(board,rat_texture(r),Vector2(16,25),Vector2(88,91))
+	picture(board,portrait_art(r),Vector2(16,25),Vector2(88,91))
 	var title = decorative_text("Крыса · ур. %s" % r["level"],13)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	place(title,board,Vector2(0,112),Vector2(120,22))
