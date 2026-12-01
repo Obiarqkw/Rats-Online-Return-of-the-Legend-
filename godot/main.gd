@@ -13,16 +13,29 @@ const BLACK = preload("res://assets/black.png")
 const HOME = preload("res://assets/home.png")
 const ENEMY = preload("res://assets/enemy.png")
 const CHEESE = preload("res://assets/cheese.png")
+const WALL = preload("res://assets/wall.png")
+const SIDE = preload("res://assets/side.png")
+const ARCH = preload("res://assets/arch.png")
+const BANANA = preload("res://assets/banana.png")
+const BARREL = preload("res://assets/barrel.png")
+const ATTACK_ICON = preload("res://assets/attack.png")
+const SHOP_ICON = preload("res://assets/shop.png")
+const CHEESE_PANEL = preload("res://assets/cheese_panel.png")
+const BUCKS_PANEL = preload("res://assets/bucks_panel.png")
+const HOME_MUSIC = preload("res://assets/home.mp3")
+const RAID_MUSIC = preload("res://assets/raid.mp3")
 var data: Dictionary = {}
 var selected: int = 0
-var mate: int = -1
+var page: int = 0
+var room_music: AudioStreamPlayer
+var raid_music: AudioStreamPlayer
 var raiding: bool = false
 var message: String = "Добро пожаловать в логово!"
 var root: VBoxContainer
 var header: Label
 var notice: Label
-var background: TextureRect
-var field: HBoxContainer
+var background: Control
+var field: Control
 var details: VBoxContainer
 var actions: HBoxContainer
 var next_refresh: float = 0.0
@@ -87,7 +100,7 @@ func button_for(text: String, callback: Callable) -> Button:
 
 func panel_style() -> StyleBoxFlat:
 	var style = StyleBoxFlat.new()
-	style.bg_color = Color("#d9241a12")
+	style.bg_color = Color(0.13, 0.10, 0.07, 0.93)
 	style.border_color = Color("#b38a50")
 	style.set_border_width_all(2)
 	style.set_corner_radius_all(10)
@@ -97,49 +110,126 @@ func panel_style() -> StyleBoxFlat:
 	style.content_margin_bottom = 8
 	return style
 
+func place(node: Control, parent: Control, xy: Vector2, dimensions: Vector2) -> void:
+	parent.add_child(node)
+	node.position = xy
+	node.size = dimensions
+
+func picture(parent: Control, tex: Texture2D, xy: Vector2, dimensions: Vector2) -> TextureRect:
+	var img = TextureRect.new()
+	img.texture = tex
+	img.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	img.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	img.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	place(img, parent, xy, dimensions)
+	return img
+
+# Translate the Unity sprite rectangle (bottom-origin) to Godot's top-origin atlas.
+func room_sprite(tex: Texture2D, rect: Rect2, center: Vector2, dimensions: Vector2, flipped: bool = false) -> void:
+	var atlas = AtlasTexture.new()
+	atlas.atlas = tex
+	atlas.region = Rect2(rect.position.x, float(tex.get_height()) - rect.position.y - rect.size.y, rect.size.x, rect.size.y)
+	var sprite = Sprite2D.new()
+	sprite.texture = atlas
+	sprite.position = center
+	sprite.scale = dimensions / rect.size
+	sprite.flip_h = flipped
+	background.add_child(sprite)
+
+func draw_room() -> void:
+	clear_children(background)
+	# Positions and scale are derived from the Unity cameras and sprite transforms.
+	if raiding:
+		room_sprite(ENEMY, Rect2(10,44,762,529), Vector2(495,289), Vector2(868,471))
+		room_sprite(BANANA, Rect2(0,1,734,266), Vector2(498,192), Vector2(911,330))
+		room_sprite(SIDE, Rect2(24,11,156,618), Vector2(58,288), Vector2(120,474))
+		room_sprite(SIDE, Rect2(24,11,156,618), Vector2(947,292), Vector2(120,474), true)
+	else:
+		room_sprite(HOME, Rect2(37,121,787,547), Vector2(476,429), Vector2(711,444))
+		room_sprite(WALL, Rect2(1,16,985,347), Vector2(485,123), Vector2(755,266))
+		room_sprite(ARCH, Rect2(12,6,167,617), Vector2(102,274), Vector2(144,534))
+		room_sprite(SIDE, Rect2(24,11,156,618), Vector2(862,279), Vector2(135,535))
+
 func build_ui() -> void:
-	background = TextureRect.new()
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	var black = ColorRect.new()
+	black.color = Color("#201913")
+	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(black)
+	background = Control.new()
 	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(background)
-	var shade = ColorRect.new()
-	shade.color = Color(0.10, 0.07, 0.05, 0.38)
-	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(shade)
-	var margin = MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for edge in ["left","right","top","bottom"]:
-		margin.add_theme_constant_override("margin_" + edge, 12)
-	add_child(margin)
-	root = VBoxContainer.new()
-	root.add_theme_constant_override("separation", 8)
-	margin.add_child(root)
-	var top = PanelContainer.new()
-	top.add_theme_stylebox_override("panel", panel_style())
-	root.add_child(top)
-	header = label_for("", 22)
-	top.add_child(header)
-	var scroller = ScrollContainer.new()
-	scroller.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroller.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root.add_child(scroller)
-	field = HBoxContainer.new()
-	field.add_theme_constant_override("separation", 12)
-	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroller.add_child(field)
+	place(background, self, Vector2.ZERO, Vector2(960,540))
+	field = Control.new()
+	field.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	place(field, self, Vector2.ZERO, Vector2(960,540))
+	var hud = Panel.new()
+	hud.add_theme_stylebox_override("panel", panel_style())
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	place(hud, self, Vector2(14,8), Vector2(932,56))
+	picture(hud, CHEESE_PANEL, Vector2(8,3), Vector2(170,50))
+	picture(hud, BUCKS_PANEL, Vector2(182,3), Vector2(170,50))
+	header = label_for("", 20)
+	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	header.add_theme_color_override("font_shadow_color", Color.BLACK)
+	header.add_theme_constant_override("shadow_offset_x", 2)
+	header.add_theme_constant_override("shadow_offset_y", 2)
+	place(header, hud, Vector2(0,0), Vector2(932,56))
 	var bottom = PanelContainer.new()
 	bottom.add_theme_stylebox_override("panel", panel_style())
-	root.add_child(bottom)
+	place(bottom, self, Vector2(14,438), Vector2(932,94))
 	details = VBoxContainer.new()
 	bottom.add_child(details)
-	notice = label_for("", 18)
+	notice = label_for("", 16)
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_child(notice)
 	actions = HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	details.add_child(actions)
+	room_music = AudioStreamPlayer.new()
+	room_music.stream = HOME_MUSIC
+	room_music.volume_db = -18.0
+	room_music.finished.connect(func(): room_music.play())
+	add_child(room_music)
+	raid_music = AudioStreamPlayer.new()
+	raid_music.stream = RAID_MUSIC
+	raid_music.volume_db = -18.0
+	raid_music.finished.connect(func(): raid_music.play())
+	add_child(raid_music)
+
+func image_button(parent: Control, tex: Texture2D, xy: Vector2, dimensions: Vector2, callback: Callable, hint: String) -> TextureButton:
+	var btn = TextureButton.new()
+	btn.texture_normal = tex
+	btn.ignore_texture_size = true
+	btn.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	btn.pressed.connect(callback)
+	btn.tooltip_text = hint
+	place(btn, parent, xy, dimensions)
+	return btn
+
+func change_page(delta: int) -> void:
+	page = clampi(page + delta, 0, (data["rats"].size()-1)/6)
+	selected = page * 6
+	refresh()
+
+func collect_barrel() -> void:
+	var pending: int = int(data.get("pending_cheese",0))
+	if pending <= 0:
+		return
+	data["pending_cheese"] = 0
+	data["cheese"] += pending
+	done("Из бочки собрано %s сыра!" % pending)
+
+func update_music() -> void:
+	if raiding:
+		if room_music.playing:
+			room_music.stop()
+		if not raid_music.playing:
+			raid_music.play()
+	else:
+		if raid_music.playing:
+			raid_music.stop()
+		if not room_music.playing:
+			room_music.play()
 
 func clear_children(node: Node) -> void:
 	for child in node.get_children():
@@ -157,44 +247,53 @@ func rat_texture(r: Dictionary) -> Texture2D:
 func refresh() -> void:
 	var rats: Array = data["rats"]
 	selected = clampi(selected, 0, rats.size() - 1)
-	background.texture = ENEMY if raiding else HOME
-	header.text = "%s   |   Сыр %s    Души %s    Крысобаксы %s    Эликсиры %s" % ["Набег" if raiding else "Логово", data["cheese"], data["souls"], data["bucks"], data["elixirs"]]
+	page = int(selected / 6)
+	draw_room()
+	update_music()
+	header.text = "Сыр %s    Крысобаксы %s    Души %s    Эликсиры %s" % [data["cheese"], data["bucks"], data["souls"], data["elixirs"]]
 	clear_children(field)
 	clear_children(actions)
-	for i in range(rats.size()):
+	var spots = [Vector2(350,310),Vector2(540,335),Vector2(695,285),Vector2(210,335),Vector2(445,222),Vector2(595,220)]
+	var start_index: int = selected if raiding else page * 6
+	var end_index: int = selected + 1 if raiding else mini(start_index + 6, rats.size())
+	for i in range(start_index, end_index):
 		var r: Dictionary = rats[i]
-		var card = PanelContainer.new()
-		card.custom_minimum_size = Vector2(174, 220)
-		card.add_theme_stylebox_override("panel", panel_style())
-		field.add_child(card)
-		var column = VBoxContainer.new()
-		card.add_child(column)
-		var pic = TextureButton.new()
-		pic.texture_normal = rat_texture(r)
-		pic.ignore_texture_size = true
-		pic.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-		pic.custom_minimum_size = Vector2(150, 145)
-		pic.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		pic.pressed.connect(select_rat.bind(i))
-		column.add_child(pic)
-		var name = label_for("%s · ур. %s" % [TYPES[int(r["kind"])],r["level"]], 16)
-		name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		column.add_child(name)
-		var state = "Лечение" if injured(r) else ("Голодна" if r["hungry"] else "Готова")
-		column.add_child(button_for(("▶ " if i == selected else "") + state, select_rat.bind(i)))
+		var point: Vector2 = Vector2(285,315) if raiding else spots[i-start_index]
+		var pic = image_button(field, rat_texture(r), point - Vector2(63,80), Vector2(126,132), select_rat.bind(i), TYPES[int(r["kind"])])
+		var tag = label_for(("%s  " % ("▼" if i == selected else "")) + "ур. " + str(r["level"]), 16)
+		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tag.add_theme_color_override("font_shadow_color", Color.BLACK)
+		tag.add_theme_constant_override("shadow_offset_x",2)
+		tag.add_theme_constant_override("shadow_offset_y",2)
+		place(tag,field,point+Vector2(-55,47),Vector2(110,24))
+		if i == selected:
+			tag.modulate = Color("#ffd15f")
+		if not injured(r):
+			var motion = pic.create_tween().set_loops()
+			motion.tween_property(pic, "position:y", pic.position.y-5, 0.65).set_trans(Tween.TRANS_SINE)
+			motion.tween_property(pic, "position:y", pic.position.y, 0.65).set_trans(Tween.TRANS_SINE)
 	var r: Dictionary = rats[selected]
 	notice.text = message + "\n" + TYPES[int(r["kind"])] + " | Уровень " + str(r["level"]) + " | Кормлений: " + str(r["feeds"]) + " | Воровство: " + str(r["skills"][0])
 	if raiding:
+		image_button(field, CHEESE, Vector2(670,270), Vector2(130,110), steal, "Украсть сыр")
 		actions.add_child(button_for("Украсть сыр", steal))
 		actions.add_child(button_for("В логово", go_home))
 	else:
+		image_button(field, ATTACK_ICON, Vector2(22,345), Vector2(82,82), go_raid, "Набег")
+		if int(data.get("pending_cheese",0)) > 0:
+			image_button(field, BARREL, Vector2(745,335), Vector2(100,96), collect_barrel, "Собрать сыр")
+			actions.add_child(button_for("Бочка", collect_barrel))
 		actions.add_child(button_for("Набег", go_raid))
 		actions.add_child(button_for("Кормить", feed))
 		actions.add_child(button_for("Умения", skill_menu))
 		actions.add_child(button_for("Скрестить", breed))
-		actions.add_child(button_for("Крыса за души", create_rat))
+		actions.add_child(button_for("За души", create_rat))
 		actions.add_child(button_for("Сундук", daily))
 		actions.add_child(button_for("Лечить", heal))
+		if rats.size() > 6:
+			place(button_for("◀",change_page.bind(-1)),field,Vector2(110,390),Vector2(48,42))
+			place(button_for("▶",change_page.bind(1)),field,Vector2(800,390),Vector2(48,42))
 
 func select_rat(i: int) -> void:
 	selected = i
@@ -228,10 +327,10 @@ func steal() -> void:
 	raiding = false
 	if randf() < chance:
 		var reward: int = randi_range(10, 50)
-		data["cheese"] += reward
+		data["pending_cheese"] = int(data.get("pending_cheese",0)) + reward
 		data["xp"] += 5
 		r["hungry"] = true
-		done("Успех! Украдено %s сыра." % reward)
+		done("Успех! Украдено %s сыра. Забери бочку в логове." % reward)
 	else:
 		r["heal_until"] = int(Time.get_unix_time_from_system()) + 30
 		done("Неудача. Крыса ранена на 30 секунд.")
