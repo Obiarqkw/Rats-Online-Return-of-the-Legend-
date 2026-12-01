@@ -1,0 +1,2 @@
+# The Rats: Reborn — Godot port
+Godot 4.4.1, GDScript, compatibility renderer. Open project.godot in Godot or use the Android workflow. This is a partial offline port, not a complete recreation of the Unity scenes. Rat art and backgrounds reference existing assets from the parent fan project; permission for reuse/distribution is not established. Do not distribute without permission. The Unity project remains intact on main. The raid chance and starter economy are adjusted for playable progression; online services, full arena, shop and dungeon are not implemented yet.
