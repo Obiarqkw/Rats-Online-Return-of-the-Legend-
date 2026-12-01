@@ -17,6 +17,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test independent server
+        run: python3 -m unittest discover -s server -p 'test_*.py'
       - name: Install Godot and templates
         shell: bash
         run: |
