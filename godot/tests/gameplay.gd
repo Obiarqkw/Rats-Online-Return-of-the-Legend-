@@ -43,26 +43,41 @@ func run_test() -> void:
 	check(game.rat_panel.visible, "selected rat panel visible")
 	await tap("Набег")
 	check(game.raiding, "touch raid navigation")
-	# Select a known random seed whose next roll succeeds.
+	await tap("Цель 0")
+	check(game.raid_target == 0, "target selection")
+	await tap("Выбрать крысу 1")
 	for seed_value in range(100):
 		seed(seed_value)
 		if randf() < game.steal_chance(game.data["rats"][1]):
 			seed(seed_value)
 			break
-	await tap("Украсть сыр")
+	await tap("Вперёд!")
 	await create_timer(1.6).timeout
-	check(game.raid_result and not game.raid_busy, "raid result")
-	check(int(game.data.get("pending_cheese",0)) > 0, "raid reward")
+	check(game.raid_used.has(1) and not game.raid_busy, "first raid completed")
+	check(game.raid_taken.has(0), "first target collected")
+	await tap("Выбрать крысу 0")
+	await tap("Цель 1")
+	for seed_value in range(100):
+		seed(seed_value)
+		if randf() < game.steal_chance(game.data["rats"][0]):
+			seed(seed_value)
+			break
+	await tap("Вперёд!")
+	await create_timer(1.6).timeout
+	check(game.raid_used.size() == 2 and game.raid_taken.size() == 2,"multiple rats and targets in same raid")
+	check(int(game.data.get("pending_cheese",0)) == 6,"combined reward")
 	await tap("Вернуться в логово")
 	check(not game.raiding, "return to hideout")
 	await tap("Бочка")
 	check(game.loot_open, "open barrel")
+	await create_timer(0.45).timeout
 	var before: int = int(game.data["cheese"])
 	await tap("Кусок сыра 0")
 	check(int(game.data["cheese"]) > before, "collect individual cheese")
 	await tap("Собрать всё")
 	check(int(game.data.get("pending_cheese",0)) == 0, "collect remaining")
 	check(game.resource_labels[0].text == str(game.data["cheese"]), "cheese HUD updates")
+	await tap("Крыса 1")
 	await tap("Кормить")
 	check(not game.data["rats"][1]["hungry"] and int(game.data["rats"][1]["level"]) == 2, "feed and level up")
 	await tap("Сундук")
