@@ -112,6 +112,32 @@ func run_test() -> void:
 	await process_frame
 	check(game.resource_labels[0].text == str(game.data["cheese"]),"HUD still correct with asset pack")
 	DirAccess.remove_absolute(path)
+	var st = game.SYSTEMS
+	game.data["cheese"] = 1000
+	game.data["bucks"] = 100
+	var money: int = int(game.data["cheese"])
+	check(st.buy(game.data,"medicine"),"buy item")
+	check(int(game.data["cheese"]) == money-20,"price deducted")
+	game.data["rats"][0]["heal_until"] = int(Time.get_unix_time_from_system())+30
+	check(st.use(game.data,"medicine",0,int(Time.get_unix_time_from_system())),"use medicine")
+	check(not st.use(game.data,"medicine",0,0),"cannot use consumed item")
+	check(st.expand_room(game.data),"expand hideout")
+	check(int(game.data["room_count"]) == 3,"room saved")
+	check(st.claim_collection(game.data,0),"collection reward")
+	check(not st.claim_collection(game.data,0),"no duplicate collection reward")
+	game.data["rats"][0]["hungry"] = false
+	check(st.begin_dungeon(game.data,0,int(Time.get_unix_time_from_system())),"start dungeon")
+	for i in range(12):
+		if st.dungeon_turn(game.data,false,int(Time.get_unix_time_from_system())) == "win":
+			break
+	check(game.data["dungeon"]["result"] == "win","dungeon victory")
+	check(int(game.data["dungeon_stage"]) == 2,"dungeon progress")
+	check(st.claim_quest(game.data,"dungeon"),"quest reward")
+	check(not st.claim_quest(game.data,"dungeon"),"no duplicate quest reward")
+	game.open_system("market")
+	await process_frame
+	check(game.system_screen == "market","market view")
+	game.close_system()
 	if failed:
 		quit(1)
 	else:

@@ -103,6 +103,126 @@ var sound_on: bool = true
 var settings_open: bool = false
 var last_energy_tick: int = 0
 const PACK_LOADER = preload("res://original_pack.gd")
+const SYSTEMS = preload("res://systems.gd")
+var system_screen: String = ""
+
+func open_system(name: String) -> void:
+	if raiding or roster_open or raid_busy:
+		return
+	system_screen = name
+	panel_open = false
+	refresh()
+
+func close_system() -> void:
+	system_screen = ""
+	refresh()
+
+func system_action(text: String,cb: Callable,x: float,y: float,w: float = 200.0) -> void:
+	place(button_for(text,cb),field,Vector2(x,y),Vector2(w,42))
+
+func draw_system() -> void:
+	for node in get_tree().get_nodes_in_group("touch_action"):
+		if node is BaseButton and field.is_ancestor_of(node):
+			node.disabled = true
+	var veil = ColorRect.new()
+	veil.color = Color(0.02,0.015,0.01,0.94)
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	place(veil,field,Vector2.ZERO,Vector2(960,540))
+	var titles = {"market":"Магазин","inventory":"Инвентарь","collection":"Коллекции","dungeon":"Подземелье","quests":"Журнал заданий","rooms":"Расширение логова"}
+	var heading = decorative_text(str(titles.get(system_screen,"")),26)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place(heading,field,Vector2(180,75),Vector2(600,45))
+	system_action("Назад",close_system,20,470,140)
+	match system_screen:
+		"market","inventory":
+			var row: int = 0
+			for key in SYSTEMS.ITEMS:
+				var item: Array = SYSTEMS.ITEMS[key]
+				var count: int = int(data["inventory"].get(key,0))
+				var l = decorative_text(str(item[0])+" ×"+str(count),19)
+				place(l,field,Vector2(180,143+row*68),Vector2(340,42))
+				if system_screen == "market":
+					var unit: String = "сыра" if item[2] == "cheese" else "крысобаксов"
+					system_action("Купить · %s %s" % [item[1],unit],buy_item.bind(key),540,143+row*68,240)
+				else:
+					system_action("Использовать "+str(item[0]),use_item.bind(key),510,143+row*68,310)
+				row += 1
+			system_action("Инвентарь" if system_screen == "market" else "Магазин",open_system.bind("inventory" if system_screen == "market" else "market"),740,470,200)
+		"collection":
+			var kinds: Array = SYSTEMS.discovered(data)
+			for i in range(TYPES.size()):
+				var x: float = 92+(i%4)*198
+				var y: float = 130+int(i/4)*155
+				var portrait = picture(field,portrait_art(make_rat(i,MIN_LEVEL[i])),Vector2(x+45,y),Vector2(90,83))
+				if not kinds.has(i):
+					portrait.modulate = Color(0.3,0.3,0.3)
+				var caption = decorative_text(TYPES[i],14)
+				caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				place(caption,field,Vector2(x,y+80),Vector2(180,25))
+				if kinds.has(i) and not data["collection_claims"].has(i):
+					system_action("+%s сыра" % SYSTEMS.REWARDS[i],claim_collection.bind(i),x,y+108,180)
+		"rooms":
+			var count: int = int(data["room_count"])
+			place(decorative_text("Комнат: %s / 12" % count,25),field,Vector2(280,190),Vector2(400,50))
+			system_action("Открыть комнату · %s сыра" % (count*150),expand_hideout,280,265,400)
+		"quests":
+			var keys = ["raid","dungeon","rats"]
+			var labels = ["Успешные кражи","Победы в подземелье","Крысы в логове"]
+			var values = [data["raid_wins"],data["dungeon_wins"],data["rats"].size()]
+			var goals = [3,1,3]
+			for i in range(3):
+				place(decorative_text("%s · %s/%s" % [labels[i],values[i],goals[i]],20),field,Vector2(155,160+i*85),Vector2(400,40))
+				if not data["quests_claimed"].has(keys[i]):
+					system_action("Получить 10",claim_quest.bind(keys[i]),590,160+i*85,220)
+		"dungeon":
+			draw_dungeon()
+
+func draw_dungeon() -> void:
+	var d: Dictionary = data["dungeon"]
+	if d.is_empty():
+		place(decorative_text("Этаж %s · выбранная крыса: %s" % [data["dungeon_stage"],TYPES[int(data["rats"][selected]["kind"])]],20),field,Vector2(220,180),Vector2(600,40))
+		system_action("Войти",begin_dungeon,380,270,200)
+		return
+	var r: Dictionary = data["rats"][int(d["rat"])]
+	picture(field,rat_texture(r),Vector2(205,205),Vector2(155,175))
+	picture(field,BLACK,Vector2(610,205),Vector2(155,175))
+	place(decorative_text("Страж" if int(d["stage"])%5 != 0 else "Босс",22),field,Vector2(620,140),Vector2(160,34))
+	place(decorative_text("HP %s/%s" % [d["hp"],d["max_hp"]],20),field,Vector2(205,180),Vector2(190,30))
+	place(decorative_text("HP %s/%s" % [d["enemy"],d["max_enemy"]],20),field,Vector2(610,180),Vector2(190,30))
+	if str(d["result"]).is_empty():
+		system_action("Атака",dungeon_action.bind(false),275,405,190)
+		system_action("Защита",dungeon_action.bind(true),495,405,190)
+	else:
+		place(decorative_text("Победа! Награда получена." if d["result"] == "win" else "Крыса ранена.",22),field,Vector2(250,385),Vector2(460,36))
+		system_action("Продолжить",finish_dungeon,380,430,200)
+
+func buy_item(key: String) -> void:
+	done("Предмет куплен." if SYSTEMS.buy(data,key) else "Недостаточно ресурсов.")
+
+func use_item(key: String) -> void:
+	done("Предмет использован." if SYSTEMS.use(data,key,selected,int(Time.get_unix_time_from_system())) else "Предмет сейчас нельзя использовать.")
+
+func claim_collection(kind: int) -> void:
+	done("Награда получена." if SYSTEMS.claim_collection(data,kind) else "Награда недоступна.")
+
+func expand_hideout() -> void:
+	done("Комната открыта." if SYSTEMS.expand_room(data) else "Недостаточно сыра или достигнут предел.")
+
+func claim_quest(key: String) -> void:
+	done("Задание выполнено." if SYSTEMS.claim_quest(data,key) else "Задание ещё не выполнено.")
+
+func begin_dungeon() -> void:
+	done("Подземелье открыто." if SYSTEMS.begin_dungeon(data,selected,int(Time.get_unix_time_from_system())) else "Выбери здоровую сытую крысу.")
+
+func dungeon_action(guard: bool) -> void:
+	var result: String = SYSTEMS.dungeon_turn(data,guard,int(Time.get_unix_time_from_system()))
+	done("Победа!" if result == "win" else ("Поражение." if result == "loss" else "Ход завершён."))
+
+func finish_dungeon() -> void:
+	if not str(data["dungeon"].get("result","")).is_empty():
+		data["dungeon"] = {}
+		done("Бой завершён.")
+
 const PACK_NAME = "The-Rats-original-assets.zip"
 const INSTALLED_PACK = "user://original_assets.zip"
 var original_art: Dictionary = {}
@@ -241,7 +361,7 @@ func _input(event: InputEvent) -> void:
 		if touch.canceled:
 			return
 		var distance: Vector2 = touch.position-touch_origin
-		if not raiding and not roster_open and not panel_open and absf(distance.x) > 100.0 and absf(distance.x) > absf(distance.y)*1.5:
+		if not raiding and not roster_open and not panel_open and system_screen.is_empty() and absf(distance.x) > 100.0 and absf(distance.x) > absf(distance.y)*1.5:
 			switch_room(1 if distance.x < 0 else -1)
 			return
 		if is_instance_valid(target) and target.is_inside_tree() and not target.disabled and distance.length() < 70.0:
@@ -332,6 +452,7 @@ func _ready() -> void:
 	randomize()
 	test_mode = "--gameplay-test" in OS.get_cmdline_user_args()
 	load_game()
+	SYSTEMS.init_data(data)
 	detect_original_pack()
 	build_ui()
 	last_energy_tick = int(Time.get_unix_time_from_system())
@@ -348,6 +469,7 @@ func load_game() -> void:
 				data.merge(saved, true)
 
 func save_game() -> void:
+	SYSTEMS.discovered(data)
 	if test_mode:
 		return
 	var f = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -546,7 +668,7 @@ func update_energy_labels() -> void:
 func switch_room(direction: int) -> void:
 	if raiding or roster_open:
 		return
-	home_room = clampi(home_room+direction,0,1)
+	home_room = clampi(home_room+direction,0,int(data["room_count"])-1)
 	if home_room == 0:
 		selected = mini(selected,2)
 	panel_open = false
@@ -815,7 +937,7 @@ func refresh() -> void:
 	draw_room()
 	update_music()
 	header.text = "♛ " + str(1+int(int(data.get("xp",0))/100)) if not raiding else ""
-	rat_panel.visible = panel_open and not raiding
+	rat_panel.visible = panel_open and not raiding and system_screen.is_empty()
 	var values = ["cheese","bucks","souls","elixirs"]
 	for i in range(4):
 		resource_labels[i].text = str(data[values[i]])
@@ -857,11 +979,13 @@ func refresh() -> void:
 			actions.add_child(button_for("За души",create_rat))
 			actions.add_child(button_for("Сундук",daily))
 			actions.add_child(button_for("Закрыть",toggle_rat_panel))
+		if not system_screen.is_empty():
+			draw_system()
 
 func draw_home() -> void:
 	var rats: Array = data["rats"]
 	var spots = [Vector2(441,292),Vector2(560,327),Vector2(705,229),Vector2(400,370),Vector2(610,234),Vector2(790,342)]
-	var start_index: int = page*6+home_room*3
+	var start_index: int = home_room*3
 	var end_index: int = mini(start_index+3,rats.size())
 	for i in range(start_index,end_index):
 		var r: Dictionary = rats[i]
@@ -898,7 +1022,10 @@ func draw_home() -> void:
 	reference_icon(field,COLLECTION_ICON,Vector2(706,455),Vector2(55,51),"Коллекции","Коллекция",open_collection)
 	reference_icon(field,SHOP_ICON,Vector2(768,455),Vector2(55,51),"Магазин","Магазин",open_shop)
 	reference_icon(field,original("chest_button",BARREL),Vector2(830,455),Vector2(55,51),"Сундук","Сундук",daily)
-	reference_icon(field,FORWARD_ICON,Vector2(892,455),Vector2(55,51),"Комната","Комната",switch_room.bind(1 if home_room == 0 else -1))
+	reference_icon(field,FORWARD_ICON,Vector2(892,455),Vector2(55,51),"Комната","Комната",switch_room.bind(1 if home_room < int(data["room_count"])-1 else -home_room))
+	reference_icon(field,original("pyramid_button",ATTACK_ICON),Vector2(365,455),Vector2(55,51),"Подземелье","Подземелье",open_system.bind("dungeon"))
+	reference_icon(field,original("journal_button",PROPERTIES),Vector2(431,455),Vector2(55,51),"Задания","Задания",open_system.bind("quests"))
+	reference_icon(field,original("slot",BARREL),Vector2(497,455),Vector2(55,51),"Расширить","Расширить",open_system.bind("rooms"))
 	var sound_button = button_for("♪",toggle_sound)
 	place(sound_button,field,Vector2(12,476),Vector2(65,49))
 	var pack_button = button_for("Ресурсы" if not original_active else "APK ✓",show_pack_dialog)
@@ -942,15 +1069,10 @@ func open_skills() -> void:
 	refresh()
 
 func open_shop() -> void:
-	panel_open = true
-	menu_mode = "shop"
-	refresh()
+	open_system("market")
 
 func open_collection() -> void:
-	var kinds: Dictionary = {}
-	for r in data["rats"]:
-		kinds[int(r["kind"])] = true
-	notify("Коллекция: %s из %s видов крыс" % [kinds.size(),TYPES.size()])
+	open_system("collection")
 
 func close_menu() -> void:
 	menu_mode = ""
@@ -1158,6 +1280,7 @@ func steal() -> void:
 		raid_cheese += reward
 		data["pending_cheese"] = int(data.get("pending_cheese",0)) + reward
 		data["xp"] += 5
+		data["raid_wins"] = int(data["raid_wins"])+1
 		r["hungry"] = true
 		save_game()
 		if raid_buttons.has(target) and is_instance_valid(raid_buttons[target]):
@@ -1228,17 +1351,24 @@ func heal() -> void:
 	effect_text("Лечение +",Vector2(300,210),Color("#9af7a5"))
 
 func create_rat() -> void:
+	if data["rats"].size() >= int(data["room_count"])*3:
+		done("В логове нет места. Открой новую комнату.")
+		return
 	if int(data["souls"]) < 15:
 		done("Нужно 15 душ.")
 		return
 	data["souls"] -= 15
 	data["rats"].append(make_rat())
 	selected = data["rats"].size() - 1
+	home_room = int(selected/3)
 	done("Новая крыса появилась в логове.")
 	flash_rat(Color("#eac0ff"))
 	effect_text("Новая крыса!",Vector2(300,205),Color("#eac0ff"))
 
 func breed() -> void:
+	if not data["dungeon"].is_empty():
+		done("Сначала заверши подземелье.")
+		return
 	var rats: Array = data["rats"]
 	var r: Dictionary = rats[selected]
 	if injured(r) or int(r["kind"]) >= TYPES.size()-1 or int(r["level"]) < MAX_LEVEL[int(r["kind"])]:

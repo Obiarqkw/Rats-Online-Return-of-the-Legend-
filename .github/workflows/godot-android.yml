@@ -1,7 +1,7 @@
 name: Godot Android APK
 on:
   push:
-    branches: [godot-port]
+    branches: [godot-port, reborn-1.0]
   workflow_dispatch:
 permissions:
   contents: read
