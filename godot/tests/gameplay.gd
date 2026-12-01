@@ -36,6 +36,8 @@ func run_test() -> void:
 	game = load("res://Main.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
+	check(game.resource_labels.size() == 4, "four resource panels")
+	check(game.resource_labels[0].text == str(game.data["cheese"]), "initial cheese HUD")
 	await tap("Крыса 1")
 	check(game.selected == 1, "touch selection")
 	await tap("Набег")
@@ -59,6 +61,7 @@ func run_test() -> void:
 	check(int(game.data["cheese"]) > before, "collect individual cheese")
 	await tap("Собрать всё")
 	check(int(game.data.get("pending_cheese",0)) == 0, "collect remaining")
+	check(game.resource_labels[0].text == str(game.data["cheese"]), "cheese HUD updates")
 	await tap("Кормить")
 	check(not game.data["rats"][1]["hungry"] and int(game.data["rats"][1]["level"]) == 2, "feed and level up")
 	await tap("Сундук")
