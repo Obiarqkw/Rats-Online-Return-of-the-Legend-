@@ -138,6 +138,42 @@ func run_test() -> void:
 	await process_frame
 	check(game.system_screen == "market","market view")
 	game.close_system()
+	# Synthetic animation data exercises actual archive parsing and canvas playback.
+	var anim_path = "user://test_original_animation.zip"
+	var animation_zip = ZIPPacker.new()
+	check(animation_zip.open(anim_path) == OK,"animation zip created")
+	animation_zip.start_file("atlases/test.png")
+	animation_zip.write_file(png)
+	animation_zip.close_file()
+	var frame_data = PackedByteArray()
+	frame_data.resize(56)
+	for frame in range(2):
+		var vals = [1.0,1.0,0.0,0.0,1.0,float(frame*8),0.0]
+		for j in range(7):
+			frame_data.encode_float(frame*28+j*4,vals[j])
+	var clip_name = "objs_rats_rad_fx_rat_stand_nude_0"
+	var clip_file = "animations/"+clip_name+".bin"
+	animation_zip.start_file(clip_file)
+	animation_zip.write_file(frame_data)
+	animation_zip.close_file()
+	var index = {"schema":1,"fps":24,"parts":{"body":{"atlas":"test.png","rect":[0,0,32,32],"offset":[-16,-16]}},"clips":{clip_name:{"parts":["body"],"frames":2,"file":clip_file}}}
+	animation_zip.start_file("animation_index.json")
+	animation_zip.write_file(JSON.stringify(index).to_utf8_buffer())
+	animation_zip.close_file()
+	animation_zip.close()
+	var bank = game.ANIMATION_BANK.new()
+	check(bank.open_pack(anim_path),"decode animation index")
+	var clip: Dictionary = bank.clip(clip_name)
+	check(int(clip.get("frames",0)) == 2,"frame count")
+	if not clip.is_empty():
+		check(clip["layers"].size() == 1,"layer count")
+		check(clip["raw"].decode_float(48) == 8.0,"second frame translation")
+	game.animation_bank = bank
+	game.home_room = 0
+	game.refresh()
+	await create_timer(0.15).timeout
+	var actor = game.rat_nodes.get(0)
+	check(is_instance_valid(actor) and actor.get_node_or_null("OriginalAnimation") != null,"animated rat attached in hideout")
 	if failed:
 		quit(1)
 	else:

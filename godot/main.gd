@@ -103,6 +103,55 @@ var sound_on: bool = true
 var settings_open: bool = false
 var last_energy_tick: int = 0
 const PACK_LOADER = preload("res://original_pack.gd")
+const ANIMATION_BANK = preload("res://original_animation_bank.gd")
+const ANIMATION_PLAYER = preload("res://original_animation_player.gd")
+const RESTORED_PACK_NAME = "The-Rats-restored-assets.zip"
+var animation_bank: RefCounted
+var original_sfx: AudioStreamPlayer
+var dungeon_rat: Control
+var dungeon_enemy: Control
+
+func attach_original_animation(node: Control, kind: int, action: String = "idle") -> bool:
+	if animation_bank == null:
+		return false
+	var families = ["objs_rats_rad_fx_rat_","objs_rats_rad_fx_rat_","objs_rats_rad_fx_angel_","objs_rats_rad_fx_demon_","objs_rats_vampire_fx_vampire_","objs_rats_joker_fx_joker_","objs_rats_ratman_fx_ratman_","objs_rats_skeleton_fx_"]
+	var animator = ANIMATION_PLAYER.new()
+	if not animator.setup(animation_bank,families[clampi(kind,0,7)],action):
+		animator.free()
+		return false
+	animator.name = "OriginalAnimation"
+	node.add_child(animator)
+	animator.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	node.self_modulate.a = 0.0
+	return true
+
+func original_action(node: Control, action: String, repeat: bool = false) -> void:
+	if not is_instance_valid(node):
+		return
+	var player = node.get_node_or_null("OriginalAnimation")
+	if player != null:
+		player.play_action(action,repeat)
+
+func play_original_sound(name: String) -> void:
+	if animation_bank == null or not sound_on or not is_instance_valid(original_sfx):
+		return
+	var stream = animation_bank.sound(name)
+	if stream != null:
+		original_sfx.stream = stream
+		original_sfx.play()
+
+func apply_original_ambient() -> void:
+	if animation_bank == null:
+		return
+	var home = animation_bank.sound("ambient_common_0")
+	var enemy = animation_bank.sound("ambient_enemy_0")
+	if home != null:
+		room_music.stop()
+		room_music.stream = home
+	if enemy != null:
+		raid_music.stop()
+		raid_music.stream = enemy
+
 const SYSTEMS = preload("res://systems.gd")
 var system_screen: String = ""
 
@@ -184,8 +233,10 @@ func draw_dungeon() -> void:
 		system_action("Войти",begin_dungeon,380,270,200)
 		return
 	var r: Dictionary = data["rats"][int(d["rat"])]
-	picture(field,rat_texture(r),Vector2(205,205),Vector2(155,175))
-	picture(field,BLACK,Vector2(610,205),Vector2(155,175))
+	dungeon_rat = picture(field,rat_texture(r),Vector2(205,205),Vector2(155,175))
+	dungeon_enemy = picture(field,BLACK,Vector2(610,205),Vector2(155,175))
+	attach_original_animation(dungeon_rat,int(r["kind"]),"idle")
+	attach_original_animation(dungeon_enemy,7,"idle")
 	place(decorative_text("Страж" if int(d["stage"])%5 != 0 else "Босс",22),field,Vector2(620,140),Vector2(160,34))
 	place(decorative_text("HP %s/%s" % [d["hp"],d["max_hp"]],20),field,Vector2(205,180),Vector2(190,30))
 	place(decorative_text("HP %s/%s" % [d["enemy"],d["max_enemy"]],20),field,Vector2(610,180),Vector2(190,30))
@@ -217,6 +268,8 @@ func begin_dungeon() -> void:
 func dungeon_action(guard: bool) -> void:
 	var result: String = SYSTEMS.dungeon_turn(data,guard,int(Time.get_unix_time_from_system()))
 	done("Победа!" if result == "win" else ("Поражение." if result == "loss" else "Ход завершён."))
+	original_action(dungeon_rat,"attack" if not guard else "injured")
+	original_action(dungeon_enemy,"injured" if result == "win" else "attack")
 
 func finish_dungeon() -> void:
 	if not str(data["dungeon"].get("result","")).is_empty():
@@ -243,6 +296,8 @@ func load_original_pack(path: String, persist: bool = true) -> bool:
 		dest.close()
 	original_art = art
 	original_active = true
+	var bank = ANIMATION_BANK.new()
+	animation_bank = bank if bank.open_pack(path) else null
 	return true
 
 func detect_original_pack() -> void:
@@ -254,7 +309,8 @@ func detect_original_pack() -> void:
 		return
 	var dir = OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
 	if not dir.is_empty():
-		load_original_pack(dir.path_join(PACK_NAME))
+		if not load_original_pack(dir.path_join(RESTORED_PACK_NAME)):
+			load_original_pack(dir.path_join(PACK_NAME))
 
 func original(name: String, fallback: Texture2D) -> Texture2D:
 	return original_art.get(name,fallback) as Texture2D
@@ -281,13 +337,13 @@ func show_pack_dialog() -> void:
 	if raiding or roster_open:
 		return
 	var dir = OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
-	if not dir.is_empty() and load_original_pack(dir.path_join(PACK_NAME)):
+	if not dir.is_empty() and (load_original_pack(dir.path_join(RESTORED_PACK_NAME)) or load_original_pack(dir.path_join(PACK_NAME))):
 		rebuild_original_ui()
 		notify("Оригинальные ресурсы подключены.")
 		return
 	if not is_instance_valid(pack_dialog):
 		pack_dialog = FileDialog.new()
-		pack_dialog.title = "Выбери The-Rats-original-assets.zip"
+		pack_dialog.title = "Выбери The-Rats-restored-assets.zip"
 		pack_dialog.access = FileDialog.ACCESS_FILESYSTEM
 		pack_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 		pack_dialog.filters = PackedStringArray(["*.zip ; Пакет ресурсов"])
@@ -312,6 +368,7 @@ func pack_selected(path: String) -> void:
 		notify("ZIP не прочитан. Выбери пакет ресурсов, не APK.")
 
 func rebuild_original_ui() -> void:
+	apply_original_ambient()
 	for tile in hud_node.get_children():
 		for child in tile.get_children():
 			if child is TextureRect and child.has_meta("counter"):
@@ -455,6 +512,10 @@ func _ready() -> void:
 	SYSTEMS.init_data(data)
 	detect_original_pack()
 	build_ui()
+	original_sfx = AudioStreamPlayer.new()
+	original_sfx.volume_db = -10.0
+	add_child(original_sfx)
+	apply_original_ambient()
 	last_energy_tick = int(Time.get_unix_time_from_system())
 	restore_energy()
 	refresh()
@@ -540,6 +601,20 @@ func icon_action(parent: Control, tex: Texture2D, xy: Vector2, dimensions: Vecto
 
 func animate_rat(pic: TextureButton, index: int, healthy: bool, moving: bool) -> void:
 	pic.pivot_offset = pic.size * 0.5
+	if attach_original_animation(pic,int(data["rats"][index]["kind"]),"idle" if healthy else "injured"):
+		if healthy and moving:
+			var start: Vector2 = pic.position
+			var direction: float = -1.0 if index % 2 == 0 else 1.0
+			var motion = pic.create_tween().set_loops()
+			motion.tween_interval(2.0+float(index%3)*0.45)
+			motion.tween_callback(func(): original_action(pic,"walk",true))
+			motion.tween_property(pic,"position",start+Vector2(direction*24,-7),0.7)
+			motion.tween_callback(func(): original_action(pic,"idle",true))
+			motion.tween_interval(1.0)
+			motion.tween_callback(func(): original_action(pic,"walk",true))
+			motion.tween_property(pic,"position",start,0.7)
+			motion.tween_callback(func(): original_action(pic,"idle",true))
+		return
 	var mat = ShaderMaterial.new()
 	mat.shader = BODY_MOTION
 	mat.set_shader_parameter("phase",float(index)*1.71)
@@ -882,6 +957,7 @@ func collect_barrel() -> void:
 	if int(data.get("pending_cheese",0)) <= 0:
 		return
 	loot_open = true
+	play_original_sound("barrel_4")
 	message = "Бочка открыта! Нажимай на кусочки сыра или собери всё сразу."
 	refresh()
 	effect_text("Бочка открыта!",Vector2(705,290),Color("#ffe09c"))
@@ -896,6 +972,7 @@ func take_cheese(amount: int) -> void:
 	if int(data["pending_cheese"]) == 0:
 		loot_open = false
 	done("Собрано %s сыра. Осталось %s." % [collected,data["pending_cheese"]])
+	play_original_sound("collect_home_cheese_small_1")
 	effect_text("+%s сыр" % collected,Vector2(385,150),Color("#ffd35c"))
 	var flying = picture(effects,CHEESE_ONE,Vector2(530,170),Vector2(46,46))
 	var flight = flying.create_tween()
@@ -1086,6 +1163,7 @@ func draw_raid() -> void:
 		var guard = picture(field,guard_art[i],positions[i],Vector2(92,100))
 		guard.flip_h = i%2 == 0
 		guard.pivot_offset = guard.size*0.5
+		attach_original_animation(guard,[2,0,3,0][i],"injured" if i == 1 else "idle")
 		var sway = guard.create_tween().set_loops()
 		sway.tween_property(guard,"rotation",0.035,0.8+i*0.1)
 		sway.tween_property(guard,"rotation",-0.035,0.8+i*0.1)
@@ -1264,17 +1342,22 @@ func steal() -> void:
 		if node is BaseButton:
 			node.disabled = true
 	var runner = picture(field,rat_texture(r),raid_start,Vector2(92,100))
+	var animated: bool = attach_original_animation(runner,int(r["kind"]),"walk")
+	play_original_sound("theft_start")
 	runner.flip_h = true
 	runner.pivot_offset = runner.size*0.5
 	var walk = runner.create_tween()
 	walk.tween_property(runner,"position",p-Vector2(20,52),0.65).set_trans(Tween.TRANS_SINE)
-	var gait = runner.create_tween().set_loops(4)
-	gait.tween_property(runner,"rotation",-0.075,0.08)
-	gait.tween_property(runner,"rotation",0.075,0.08)
+	if not animated:
+		var gait = runner.create_tween().set_loops(4)
+		gait.tween_property(runner,"rotation",-0.075,0.08)
+		gait.tween_property(runner,"rotation",0.075,0.08)
 	await walk.finished
 	var success: bool = randf() < steal_chance(r)
 	raid_used[i] = true
 	if success:
+		original_action(runner,"steal")
+		play_original_sound("theft_success")
 		var reward: int = raid_values[target]
 		raid_taken[target] = true
 		raid_cheese += reward
@@ -1294,12 +1377,18 @@ func steal() -> void:
 		r["heal_until"] = int(Time.get_unix_time_from_system()) + 15
 		save_game()
 		runner.modulate = Color("#ff8989")
+		original_action(runner,"fail")
+		play_original_sound("theft_fail")
 		if is_instance_valid(raid_enemy):
+			original_action(raid_enemy,"attack")
 			var strike = raid_enemy.create_tween()
 			var origin: Vector2 = raid_enemy.position
 			strike.tween_property(raid_enemy,"position",p-Vector2(5,90),0.14)
 			strike.tween_property(raid_enemy,"position",origin,0.14)
 		effect_text("Ранение!",p-Vector2(40,40),Color("#ff8b7b"))
+	if animated:
+		await get_tree().create_timer(0.7).timeout
+		original_action(runner,"walk",true)
 	runner.flip_h = false
 	var retreat = runner.create_tween()
 	retreat.tween_property(runner,"position",raid_start,0.44)
@@ -1326,6 +1415,8 @@ func feed() -> void:
 			r["feeds"] = r["level"]
 	data["xp"] += 1
 	done("Крыса накормлена.")
+	original_action(rat_nodes.get(selected),"eat")
+	play_original_sound("feeding_1_1")
 	flash_rat(Color("#ffd96a"))
 	var rat = rat_nodes.get(selected)
 	if is_instance_valid(rat):
@@ -1346,7 +1437,11 @@ func heal() -> void:
 	data["bucks"] -= 10
 	r["heal_until"] = 0
 	done("Крыса вылечена.")
-	heal_audio.play()
+	original_action(rat_nodes.get(selected),"heal")
+	if animation_bank != null:
+		play_original_sound("bandage_1")
+	elif sound_on:
+		heal_audio.play()
 	flash_rat(Color("#a6ffbc"))
 	effect_text("Лечение +",Vector2(300,210),Color("#9af7a5"))
 
@@ -1362,6 +1457,8 @@ func create_rat() -> void:
 	selected = data["rats"].size() - 1
 	home_room = int(selected/3)
 	done("Новая крыса появилась в логове.")
+	original_action(rat_nodes.get(selected),"birth")
+	play_original_sound("birth")
 	flash_rat(Color("#eac0ff"))
 	effect_text("Новая крыса!",Vector2(300,205),Color("#eac0ff"))
 
@@ -1393,6 +1490,8 @@ func breed() -> void:
 	data["elixirs"] -= 1
 	selected = rats.size()-1
 	done("Эволюция: " + TYPES[kind])
+	original_action(rat_nodes.get(selected),"levelup")
+	play_original_sound("rats_merge_2")
 	flash_rat(Color("#ffe3a3"))
 	effect_text("Эволюция!",Vector2(300,205),Color("#ffe3a3"))
 

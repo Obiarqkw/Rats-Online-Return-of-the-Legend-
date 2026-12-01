@@ -7,14 +7,14 @@ static func read_pack(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		return {}
 	var file = FileAccess.open(path,FileAccess.READ)
-	if file == null or file.get_length() > 8*1024*1024:
+	if file == null or file.get_length() > 96*1024*1024:
 		return {}
 	file.close()
 	var zip = ZIPReader.new()
 	if zip.open(path) != OK:
 		return {}
 	var entries = zip.get_files()
-	if entries.size() > 100 or not zip.file_exists("manifest.json"):
+	if entries.size() > 1600 or not zip.file_exists("manifest.json"):
 		zip.close()
 		return {}
 	var metadata = JSON.parse_string(zip.read_file("manifest.json").get_string_from_utf8())
