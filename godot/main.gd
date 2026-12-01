@@ -39,19 +39,61 @@ var field: Control
 var details: VBoxContainer
 var actions: HBoxContainer
 var next_refresh: float = 0.0
+var touch_target: BaseButton
+var touch_index: int = -1
+var touch_origin: Vector2
+var raid_busy: bool = false
+var raid_result: bool = false
+var raid_rat: TextureButton
+var loot_open: bool = false
+var test_mode: bool = false
+
+# Screen touches have their own route; desktop mouse input still uses Godot GUI.
+func _input(event: InputEvent) -> void:
+	if not event is InputEventScreenTouch:
+		return
+	var touch := event as InputEventScreenTouch
+	get_viewport().set_input_as_handled()
+	if touch.pressed:
+		if touch_index != -1:
+			return
+		touch_index = touch.index
+		touch_origin = touch.position
+		touch_target = null
+		var buttons = get_tree().get_nodes_in_group("touch_action")
+		buttons.reverse()
+		for node in buttons:
+			if node is BaseButton and node.is_visible_in_tree() and not node.disabled and node.is_inside_tree():
+				var local: Vector2 = node.get_global_transform_with_canvas().affine_inverse() * touch.position
+				if Rect2(Vector2.ZERO, node.size).has_point(local):
+					touch_target = node
+					break
+	elif touch.index == touch_index:
+		var target: BaseButton = touch_target
+		touch_index = -1
+		touch_target = null
+		if is_instance_valid(target) and target.is_inside_tree() and not target.disabled and not touch.canceled and touch.position.distance_to(touch_origin) < 70.0:
+			target.pressed.emit()
+
+func register_touch(button: BaseButton, action: String) -> void:
+	button.add_to_group("touch_action")
+	button.set_meta("action",action)
+	button.focus_mode = Control.FOCUS_NONE
+
 
 func make_rat(kind: int = 0, level: int = 1) -> Dictionary:
 	return {"kind":kind, "level":level, "feeds":level, "hungry":false, "heal_until":0, "skills":[0,0,0,0]}
 
 func _ready() -> void:
 	randomize()
+	test_mode = "--gameplay-test" in OS.get_cmdline_user_args()
 	load_game()
 	build_ui()
 	refresh()
 
 func load_game() -> void:
 	data = {"cheese":100, "bucks":50, "souls":10, "elixirs":5, "xp":0, "rats":[make_rat(), make_rat()]}
-	if FileAccess.file_exists(SAVE_PATH):
+	if not test_mode and FileAccess.file_exists(SAVE_PATH):
 		var f = FileAccess.open(SAVE_PATH, FileAccess.READ)
 		if f:
 			var saved = JSON.parse_string(f.get_as_text())
@@ -59,6 +101,8 @@ func load_game() -> void:
 				data.merge(saved, true)
 
 func save_game() -> void:
+	if test_mode:
+		return
 	var f = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(data))
@@ -73,6 +117,8 @@ func _process(delta: float) -> void:
 	if next_refresh < 1.0:
 		return
 	next_refresh = 0.0
+	if raid_busy:
+		return
 	for r in data.get("rats", []):
 		if int(r.get("heal_until", 0)) > 0 and not injured(r):
 			r["heal_until"] = 0
@@ -96,6 +142,7 @@ func button_for(text: String, callback: Callable) -> Button:
 	b.custom_minimum_size = Vector2(0, 42)
 	b.add_theme_font_size_override("font_size", 17)
 	b.pressed.connect(callback)
+	register_touch(b,text)
 	return b
 
 func panel_style() -> StyleBoxFlat:
@@ -175,14 +222,17 @@ func build_ui() -> void:
 	header.add_theme_constant_override("shadow_offset_y", 2)
 	place(header, hud, Vector2(0,0), Vector2(932,56))
 	var bottom = PanelContainer.new()
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_theme_stylebox_override("panel", panel_style())
-	place(bottom, self, Vector2(14,438), Vector2(932,94))
+	place(bottom, self, Vector2(14,422), Vector2(932,110))
 	details = VBoxContainer.new()
+	details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_child(details)
 	notice = label_for("", 16)
 	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	details.add_child(notice)
 	actions = HBoxContainer.new()
+	actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	details.add_child(actions)
 	room_music = AudioStreamPlayer.new()
@@ -203,6 +253,7 @@ func image_button(parent: Control, tex: Texture2D, xy: Vector2, dimensions: Vect
 	btn.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
 	btn.pressed.connect(callback)
 	btn.tooltip_text = hint
+	register_touch(btn,hint)
 	place(btn, parent, xy, dimensions)
 	return btn
 
@@ -212,12 +263,25 @@ func change_page(delta: int) -> void:
 	refresh()
 
 func collect_barrel() -> void:
-	var pending: int = int(data.get("pending_cheese",0))
-	if pending <= 0:
+	if int(data.get("pending_cheese",0)) <= 0:
 		return
-	data["pending_cheese"] = 0
-	data["cheese"] += pending
-	done("Из бочки собрано %s сыра!" % pending)
+	loot_open = true
+	message = "Бочка открыта! Нажимай на кусочки сыра или собери всё сразу."
+	refresh()
+
+func take_cheese(amount: int) -> void:
+	var pending: int = int(data.get("pending_cheese",0))
+	var collected: int = mini(pending, amount)
+	if collected <= 0:
+		return
+	data["pending_cheese"] = pending - collected
+	data["cheese"] += collected
+	if int(data["pending_cheese"]) == 0:
+		loot_open = false
+	done("Собрано %s сыра. Осталось %s." % [collected,data["pending_cheese"]])
+
+func take_all_cheese() -> void:
+	take_cheese(int(data.get("pending_cheese",0)))
 
 func update_music() -> void:
 	if raiding:
@@ -259,7 +323,9 @@ func refresh() -> void:
 	for i in range(start_index, end_index):
 		var r: Dictionary = rats[i]
 		var point: Vector2 = Vector2(285,315) if raiding else spots[i-start_index]
-		var pic = image_button(field, rat_texture(r), point - Vector2(63,80), Vector2(126,132), select_rat.bind(i), TYPES[int(r["kind"])])
+		var pic = image_button(field, rat_texture(r), point - Vector2(63,80), Vector2(126,132), select_rat.bind(i), "Крыса %s" % i)
+		if raiding:
+			raid_rat = pic
 		var tag = label_for(("%s  " % ("▼" if i == selected else "")) + "ур. " + str(r["level"]), 16)
 		tag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -269,21 +335,34 @@ func refresh() -> void:
 		place(tag,field,point+Vector2(-55,47),Vector2(110,24))
 		if i == selected:
 			tag.modulate = Color("#ffd15f")
-		if not injured(r):
+		if not injured(r) and not raiding:
 			var motion = pic.create_tween().set_loops()
 			motion.tween_property(pic, "position:y", pic.position.y-5, 0.65).set_trans(Tween.TRANS_SINE)
 			motion.tween_property(pic, "position:y", pic.position.y, 0.65).set_trans(Tween.TRANS_SINE)
 	var r: Dictionary = rats[selected]
-	notice.text = message + "\n" + TYPES[int(r["kind"])] + " | Уровень " + str(r["level"]) + " | Кормлений: " + str(r["feeds"]) + " | Воровство: " + str(r["skills"][0])
+	var state: String = "Ранена" if injured(r) else ("Голодна" if r["hungry"] else "Готова")
+	notice.text = message + "\n" + TYPES[int(r["kind"])] + " | ур. " + str(r["level"]) + " | " + state + " | Кормления: " + str(r["feeds"])
 	if raiding:
-		image_button(field, CHEESE, Vector2(670,270), Vector2(130,110), steal, "Украсть сыр")
-		actions.add_child(button_for("Украсть сыр", steal))
-		actions.add_child(button_for("В логово", go_home))
+		picture(field, BLACK, Vector2(730,170), Vector2(130,125))
+		if raid_result:
+			actions.add_child(button_for("Вернуться в логово", go_home))
+		else:
+			image_button(field, CHEESE, Vector2(650,290), Vector2(110,95), steal, "Украсть сыр")
+			actions.add_child(button_for("Украсть сыр (%s%%)" % roundi(steal_chance(r)*100), steal))
+			actions.add_child(button_for("В логово", go_home))
 	else:
-		image_button(field, ATTACK_ICON, Vector2(22,345), Vector2(82,82), go_raid, "Набег")
-		if int(data.get("pending_cheese",0)) > 0:
-			image_button(field, BARREL, Vector2(745,335), Vector2(100,96), collect_barrel, "Собрать сыр")
-			actions.add_child(button_for("Бочка", collect_barrel))
+		image_button(field, ATTACK_ICON, Vector2(22,330), Vector2(82,82), go_raid, "Набег")
+		var pending: int = int(data.get("pending_cheese",0))
+		if pending > 0:
+			if loot_open:
+				var count: int = mini(pending,5)
+				var amount: int = ceili(float(pending)/count)
+				for i in range(count):
+					image_button(field,CHEESE,Vector2(480+i*70,120),Vector2(64,68),take_cheese.bind(amount),"Кусок сыра %s" % i)
+				actions.add_child(button_for("Собрать всё",take_all_cheese))
+			else:
+				image_button(field, BARREL, Vector2(745,320), Vector2(100,96), collect_barrel, "Собрать сыр")
+				actions.add_child(button_for("Бочка", collect_barrel))
 		actions.add_child(button_for("Набег", go_raid))
 		actions.add_child(button_for("Кормить", feed))
 		actions.add_child(button_for("Умения", skill_menu))
@@ -292,11 +371,15 @@ func refresh() -> void:
 		actions.add_child(button_for("Сундук", daily))
 		actions.add_child(button_for("Лечить", heal))
 		if rats.size() > 6:
-			place(button_for("◀",change_page.bind(-1)),field,Vector2(110,390),Vector2(48,42))
-			place(button_for("▶",change_page.bind(1)),field,Vector2(800,390),Vector2(48,42))
+			place(button_for("◀",change_page.bind(-1)),field,Vector2(110,375),Vector2(48,42))
+			place(button_for("▶",change_page.bind(1)),field,Vector2(800,375),Vector2(48,42))
 
 func select_rat(i: int) -> void:
+	if raid_busy or raiding:
+		return
 	selected = i
+	var r: Dictionary = data["rats"][selected]
+	message = "Выбрана крыса. " + ("Нажми «Кормить»." if r["hungry"] else ("Нажми «Лечить» или дождись восстановления." if injured(r) else "Можно отправить на набег."))
 	refresh()
 
 func done(text: String) -> void:
@@ -305,35 +388,57 @@ func done(text: String) -> void:
 	refresh()
 
 func go_raid() -> void:
-	if injured(data["rats"][selected]):
-		done("Эта крыса ранена. Выбери здоровую.")
+	if raid_busy or raiding:
 		return
-	raiding = true
-	done("Выбери крысу и попробуй украсть сыр.")
-
-func go_home() -> void:
-	raiding = false
-	done("Ты вернулся в логово.")
-
-func steal() -> void:
 	var r: Dictionary = data["rats"][selected]
 	if injured(r):
-		done("Крыса пока не может атаковать.")
+		done("Эта крыса ранена. Выбери здоровую.")
 		return
-	if bool(r["hungry"]):
-		done("Сначала покорми крысу в логове.")
+	if r["hungry"]:
+		done("Сначала покорми крысу.")
 		return
-	var chance: float = clampf(0.35 + (int(r["level"])-1) * 0.011 + int(r["skills"][0]) * 0.01, 0.35, 0.95)
+	raid_result = false
+	raiding = true
+	done("Вражеское логово. Нажми на сыр, чтобы начать кражу.")
+
+func go_home() -> void:
+	if raid_busy:
+		return
 	raiding = false
-	if randf() < chance:
-		var reward: int = randi_range(10, 50)
+	raid_result = false
+	done("Ты вернулся в логово.")
+
+func steal_chance(r: Dictionary) -> float:
+	return clampf(0.55 + (int(r["level"])-1) * 0.008 + int(r["skills"][0]) * 0.01, 0.55, 0.95)
+
+func steal() -> void:
+	if not raiding or raid_busy or raid_result:
+		return
+	var r: Dictionary = data["rats"][selected]
+	if injured(r) or bool(r["hungry"]):
+		done("Эта крыса сейчас не может атаковать.")
+		return
+	raid_busy = true
+	notice.text = "Крыса пробирается к сыру..."
+	for node in get_tree().get_nodes_in_group("touch_action"):
+		if node is BaseButton:
+			node.disabled = true
+	if is_instance_valid(raid_rat):
+		var run = raid_rat.create_tween()
+		run.tween_property(raid_rat,"position",Vector2(610,245),0.8).set_trans(Tween.TRANS_SINE)
+		await run.finished
+	var success: bool = randf() < steal_chance(r)
+	raid_busy = false
+	raid_result = true
+	if success:
+		var reward: int = randi_range(10,50)
 		data["pending_cheese"] = int(data.get("pending_cheese",0)) + reward
 		data["xp"] += 5
 		r["hungry"] = true
-		done("Успех! Украдено %s сыра. Забери бочку в логове." % reward)
+		done("Кража удалась! +" + str(reward) + " сыра. Возвращайся за бочкой.")
 	else:
-		r["heal_until"] = int(Time.get_unix_time_from_system()) + 30
-		done("Неудача. Крыса ранена на 30 секунд.")
+		r["heal_until"] = int(Time.get_unix_time_from_system()) + 15
+		done("Враг заметил крысу! Лечение 15 секунд.")
 
 func feed() -> void:
 	var r: Dictionary = data["rats"][selected]
