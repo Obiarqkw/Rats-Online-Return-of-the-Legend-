@@ -58,6 +58,7 @@ public class CurrencyManager : SingletonManager<CurrencyManager>
 
     public bool SpendCheese(int amount)
     {
+        if (amount < 0) return false;
         if (cheese >= amount)
         {
             cheese -= amount;
@@ -80,6 +81,7 @@ public class CurrencyManager : SingletonManager<CurrencyManager>
 
     public bool SpendLoveElixirs(int amount)
     {
+        if (amount < 0) return false;
         if (loveElixirs >= amount)
         {
             loveElixirs -= amount;
@@ -102,6 +104,7 @@ public class CurrencyManager : SingletonManager<CurrencyManager>
 
     public bool SpendSouls(int amount)
     {
+        if (amount < 0) return false;
         if (souls >= amount)
         {
             souls -= amount;
@@ -124,6 +127,7 @@ public class CurrencyManager : SingletonManager<CurrencyManager>
 
     public bool SpendRatBucks(int amount)
     {
+        if (amount < 0) return false;
         if (ratBucks >= amount)
         {
             ratBucks -= amount;

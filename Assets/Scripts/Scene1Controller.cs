@@ -60,24 +60,7 @@ public class Scene1Controller : RatAwareUI
             return;
         }
 
-        Rat firstRat = rats[0];
-
-        // Кнопка активна только если крыса может атаковать
-        bool canAttack = firstRat.CanFight();
-        goToScene2Button.interactable = canAttack;
-
-        // Debug информация
-        if (!canAttack)
-        {
-            string reason = firstRat.state switch
-            {
-                RatState.Beaten => "восстанавливается",
-                RatState.Overfed => "закормлена",
-                RatState.Dead => "мертва",
-                _ => "не может атаковать"
-            };
-            // Можно добавить текст на кнопке или рядом с ней
-        }
+        goToScene2Button.interactable = RatManager.Instance.GetHealthyRatCount() > 0;
     }
 
     private void UpdateCheeseText(int count)
@@ -95,6 +78,7 @@ public class Scene1Controller : RatAwareUI
 
     public void GoToScene2()
     {
-        SceneManager.LoadScene("StealGame");
+        if (RatManager.Instance != null && RatManager.Instance.GetHealthyRatCount() > 0)
+            SceneManager.LoadScene("StealGame");
     }
 }

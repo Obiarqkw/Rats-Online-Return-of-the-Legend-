@@ -77,7 +77,9 @@ public class BarrelRewardController : MonoBehaviour
         }
         else
         {
-            Debug.LogError("BarrelRewardController.ShowBarrel: barrel = NULL! Не могу показать бочку!");
+            Debug.LogError("Barrel missing; awarding directly.");
+            GameManager.Instance.AddCheese(amount);
+            GameManager.Instance.ClearPendingReward();
         }
     }
 
@@ -93,6 +95,7 @@ public class BarrelRewardController : MonoBehaviour
 
     private void OnBarrelClicked()
     {
+        if (barrelClicked) return;
         barrelClicked = true;
 
         if (barrel != null)
@@ -106,7 +109,9 @@ public class BarrelRewardController : MonoBehaviour
     {
         if (cheesePrefab == null)
         {
-            Debug.LogError("Cheese prefab is null!");
+            Debug.LogError("Cheese prefab is null; awarding directly.");
+            GameManager.Instance.AddCheese(cheeseAmount);
+            GameManager.Instance.ClearPendingReward();
             return;
         }
 

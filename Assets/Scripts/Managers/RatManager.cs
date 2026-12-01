@@ -84,7 +84,7 @@ public class RatManager : SingletonManager<RatManager>
                 if (Time.time - rat.healStartTime >= healTime)
                 {
                     rat.Heal();
-                    OnRatUpdated?.Invoke(rat);
+                    NotifyRatChanged(rat);
                 }
             }
         }
@@ -129,6 +129,11 @@ public class RatManager : SingletonManager<RatManager>
     public Rat BreedRats(Rat rat1, Rat rat2, int elixirCost = 1)
     {
         // Проверки
+        if (rat1 == null || rat2 == null || rat1 == rat2 ||
+            !rats.Contains(rat1) || !rats.Contains(rat2) ||
+            !rat1.CanFight() || !rat2.CanFight() || elixirCost <= 0)
+            return null;
+
         if (rat1.type != rat2.type)
         {
             Debug.LogError("Нельзя скрещивать крыс разных видов!");
@@ -181,7 +186,11 @@ public class RatManager : SingletonManager<RatManager>
     // Прокачка умения
     public bool UpgradeSkill(Rat rat, RatSkill skill, int points)
     {
-        int cost = rat.type.GetUpgradeCost() * points;
+        if (rat == null || !rats.Contains(rat) || points <= 0 || !Enum.IsDefined(typeof(RatSkill), skill))
+            return false;
+        long totalCost = (long)rat.type.GetUpgradeCost() * points;
+        if (totalCost > int.MaxValue) return false;
+        int cost = (int)totalCost;
 
         if (!CurrencyManager.Instance.SpendCheese(cost))
             return false;
@@ -210,7 +219,7 @@ public class RatManager : SingletonManager<RatManager>
     // Кормление крысы
     public bool FeedRat(Rat rat)
     {
-        if (!rat.isHungry)
+        if (rat == null || !rats.Contains(rat) || !rat.CanFight() || !rat.isHungry)
             return false;
 
         int cheeseNeeded = rat.level;
@@ -260,7 +269,7 @@ public class RatManager : SingletonManager<RatManager>
         else
         {
             // Проверяем, прошло ли достаточно времени
-            if (Time.time - rat.healStartTime >= healTimeSeconds)
+            if (Time.time - rat.healStartTime >= GetCurrentHealTime())
             {
                 rat.Heal();
                 OnRatUpdated?.Invoke(rat);
@@ -359,6 +368,13 @@ public class RatManager : SingletonManager<RatManager>
     // Сохранение/загрузка
     // SaveRats только помечает данные «грязными» — фактическая JSON-сериализация
     // всего списка делается пачкой в FlushRats, а не на каждое изменение крысы.
+    public void NotifyRatChanged(Rat rat)
+    {
+        if (rat == null || !rats.Contains(rat)) return;
+        SaveRats();
+        OnRatUpdated?.Invoke(rat);
+    }
+
     private void SaveRats()
     {
         ratsDirty = true;

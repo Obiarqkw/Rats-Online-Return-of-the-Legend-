@@ -70,8 +70,8 @@ public class GameManager : SingletonManager<GameManager>
 
     public void SetPendingReward(int amount)
     {
-        pendingCheeseReward = amount;
-        shouldShowBarrel = true;
+        pendingCheeseReward = Mathf.Max(0, amount);
+        shouldShowBarrel = pendingCheeseReward > 0;
         GameLog.Log($"GameManager.SetPendingReward: amount={amount}, shouldShowBarrel={shouldShowBarrel}");
     }
 

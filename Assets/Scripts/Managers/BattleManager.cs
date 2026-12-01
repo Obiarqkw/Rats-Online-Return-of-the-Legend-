@@ -137,11 +137,13 @@ public class BattleManager : SingletonManager<BattleManager>
 
             // Крыса становится голодной после успешной атаки
             attackingRat.SetHungry();
+            RatManager.Instance.NotifyRatChanged(attackingRat);
         }
         else
         {
             // Провал - крыса становится подбитой
             attackingRat.Beat();
+            RatManager.Instance.NotifyRatChanged(attackingRat);
             result.beatenRats.Add(attackingRat);
             result.cheeseStolen = 0;
         }
@@ -188,6 +190,7 @@ public class BattleManager : SingletonManager<BattleManager>
                 if (Random.value < GameConfig.BEATEN_RAT_CHANCE)
                 {
                     rat.Beat();
+                    RatManager.Instance.NotifyRatChanged(rat);
                     result.beatenRats.Add(rat);
                 }
             }
@@ -301,6 +304,7 @@ public class BattleManager : SingletonManager<BattleManager>
         foreach (var rat in playerRats)
         {
             rat.SetHungry();
+            RatManager.Instance.NotifyRatChanged(rat);
         }
 
         return result;

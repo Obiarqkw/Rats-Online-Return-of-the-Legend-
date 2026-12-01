@@ -8,6 +8,8 @@ public class Scene2Controller : MonoBehaviour
     [SerializeField] private GameObject panel;
     [SerializeField] private Button addCheeseButton;
 
+    private bool attackInProgress;
+
     private void Start()
     {
         if (openPanelButton != null)
@@ -28,8 +30,10 @@ public class Scene2Controller : MonoBehaviour
 
     public void OnAttackButtonClicked()
     {
-        // Получаем первую крысу игрока
-        var rats = RatManager.Instance.GetAllRats();
+        if (attackInProgress) return;
+        attackInProgress = true;
+        if (addCheeseButton != null) addCheeseButton.interactable = false;
+        var rats = RatManager.Instance.GetRandomBattleRats(1);
         if (rats.Count == 0)
         {
             Debug.LogError("Нет крыс!");
@@ -69,6 +73,7 @@ public class Scene2Controller : MonoBehaviour
             GameLog.Log($"📦 Награда = 0. Бочка НЕ должна появиться.");
         }
 
+        RatManager.Instance.NotifyRatChanged(playerRat);
         SceneManager.LoadScene("MainWindow");
     }
 }
