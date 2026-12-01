@@ -85,15 +85,32 @@ const GOLD_ARROW = preload("res://assets/gold_arrow.svg")
 var raid_used: Dictionary = {}
 var raid_taken: Dictionary = {}
 var raid_target: int = -1
-var raid_points: Array[Vector2] = [Vector2(268,319),Vector2(483,352),Vector2(613,315),Vector2(753,242),Vector2(380,212)]
+var raid_points: Array[Vector2] = [Vector2(371,162),Vector2(520,176),Vector2(815,150),Vector2(694,277),Vector2(350,318)]
 var raid_values: Array[int] = [2,4,3,5,1]
-var raid_start: Vector2 = Vector2(110,220)
+var raid_start: Vector2 = Vector2(207,275)
 var raid_cheese: int = 0
 var raid_page: int = 0
 var menu_mode: String = ""
 var target_card: Control
 var raid_buttons: Dictionary = {}
 var reserve_label: Label
+var energy_label: Label
+var energy_bar: Label
+var home_room: int = 0
+var roster_open: bool = false
+var raid_party: Array[int] = []
+var sound_on: bool = true
+var settings_open: bool = false
+var last_energy_tick: int = 0
+const ENERGY_MAX = 10
+const ENERGY_SECONDS = 300
+const ROAD_SIGN = preload("res://assets/road_wall.png")
+const FLOOR_TILE = preload("res://assets/floor_tile.png")
+const CARVED_WALL = preload("res://assets/carved_wall.png")
+const TENTACLE_WALL = preload("res://assets/tentacle_wall.png")
+const ATTACK_PANEL = preload("res://assets/attack_panel.png")
+const CHEESE_FOUR = preload("res://assets/cheese_four.png")
+const CHEESE_FIVE = preload("res://assets/cheese_five.png")
 
 # Screen touches have their own route; desktop mouse input still uses Godot GUI.
 func _input(event: InputEvent) -> void:
@@ -122,7 +139,13 @@ func _input(event: InputEvent) -> void:
 		touch_target = null
 		if is_instance_valid(target):
 			set_pressed_visual(target, false)
-		if is_instance_valid(target) and target.is_inside_tree() and not target.disabled and not touch.canceled and touch.position.distance_to(touch_origin) < 70.0:
+		if touch.canceled:
+			return
+		var distance: Vector2 = touch.position-touch_origin
+		if not raiding and not roster_open and not panel_open and absf(distance.x) > 100.0 and absf(distance.x) > absf(distance.y)*1.5:
+			switch_room(1 if distance.x < 0 else -1)
+			return
+		if is_instance_valid(target) and target.is_inside_tree() and not target.disabled and distance.length() < 70.0:
 			target.pressed.emit()
 
 func register_touch(button: BaseButton, action: String) -> void:
@@ -211,6 +234,8 @@ func _ready() -> void:
 	test_mode = "--gameplay-test" in OS.get_cmdline_user_args()
 	load_game()
 	build_ui()
+	last_energy_tick = int(Time.get_unix_time_from_system())
+	restore_energy()
 	refresh()
 
 func load_game() -> void:
@@ -242,6 +267,9 @@ func _process(delta: float) -> void:
 	next_refresh = 0.0
 	if raid_busy:
 		return
+	if restore_energy():
+		save_game()
+		update_energy_labels()
 	for r in data.get("rats", []):
 		if int(r.get("heal_until", 0)) > 0 and not injured(r):
 			r["heal_until"] = 0
@@ -357,21 +385,142 @@ func room_sprite(tex: Texture2D, rect: Rect2, center: Vector2, dimensions: Vecto
 
 func draw_room() -> void:
 	clear_children(background)
-	if raiding:
-		room_sprite(ENEMY,Rect2(10,44,762,529),Vector2(500,234),Vector2(889,410))
-		room_sprite(WALL,Rect2(1,16,985,347),Vector2(493,83),Vector2(876,171))
-		room_sprite(SIDE,Rect2(24,11,156,618),Vector2(30,214),Vector2(91,412))
-		room_sprite(SIDE,Rect2(24,11,156,618),Vector2(925,214),Vector2(91,412),true)
-		room_sprite(ROAD_WALL,Rect2(0,2,734,269),Vector2(500,416),Vector2(880,110))
-	else:
-		room_sprite(HOME,Rect2(37,121,787,547),Vector2(470,291),Vector2(500,366))
-		room_sprite(HOME,Rect2(37,121,787,547),Vector2(855,291),Vector2(285,366))
-		room_sprite(WALL,Rect2(1,16,985,347),Vector2(470,140),Vector2(500,180))
-		room_sprite(WALL,Rect2(1,16,985,347),Vector2(855,140),Vector2(285,180))
-		room_sprite(SIDE,Rect2(24,11,156,618),Vector2(232,269),Vector2(102,416))
-		room_sprite(SIDE,Rect2(24,11,156,618),Vector2(711,269),Vector2(102,416))
-		room_sprite(ROAD_WALL,Rect2(0,2,734,269),Vector2(480,472),Vector2(500,100))
-		room_sprite(ROAD_WALL,Rect2(0,2,734,269),Vector2(855,472),Vector2(285,100))
+	# Layout measured from the supplied 1280x720 recording, scaled to 960x540.
+	# Side and bottom black margins are part of the game scene, not card panels.
+	var floor_tex = ENEMY if raiding else HOME
+	var floor_rect = Rect2(10,44,762,529) if raiding else Rect2(37,121,787,547)
+	room_sprite(floor_tex,floor_rect,Vector2(610,246),Vector2(780,386))
+	var rear_wall = WALL
+	var rear_rect = Rect2(1,16,985,347)
+	if not raiding and home_room == 1:
+		rear_wall = BANANA
+		rear_rect = Rect2(0,1,734,266)
+	room_sprite(rear_wall,rear_rect,Vector2(595,94),Vector2(772,188))
+	room_sprite(SIDE,Rect2(24,11,156,618),Vector2(180,214),Vector2(83,421))
+	room_sprite(SIDE,Rect2(24,11,156,618),Vector2(940,216),Vector2(73,421))
+	room_sprite(ROAD_WALL,Rect2(0,2,734,269),Vector2(608,421),Vector2(780,72))
+
+func restore_energy() -> bool:
+	var now: int = int(Time.get_unix_time_from_system())
+	var old: int = int(data.get("energy",ENERGY_MAX))
+	var since: int = int(data.get("energy_at",now))
+	if old >= ENERGY_MAX:
+		data["energy"] = ENERGY_MAX
+		data["energy_at"] = now
+		return false
+	var ticks: int = maxi(0,int((now-since)/ENERGY_SECONDS))
+	if ticks == 0:
+		return false
+	data["energy"] = mini(ENERGY_MAX,old+ticks)
+	data["energy_at"] = now if int(data["energy"]) == ENERGY_MAX else since+ticks*ENERGY_SECONDS
+	return true
+
+func update_energy_labels() -> void:
+	if is_instance_valid(energy_label):
+		energy_label.text = "%s/%s" % [int(data.get("energy",ENERGY_MAX)),ENERGY_MAX]
+	if is_instance_valid(energy_bar):
+		energy_bar.text = "⚡ %s/%s" % [int(data.get("energy",ENERGY_MAX)),ENERGY_MAX]
+
+func switch_room(direction: int) -> void:
+	if raiding or roster_open:
+		return
+	home_room = clampi(home_room+direction,0,1)
+	if home_room == 0:
+		selected = mini(selected,2)
+	panel_open = false
+	refresh()
+
+func wood_strip(parent: Control, xy: Vector2, dimensions: Vector2) -> Panel:
+	var strip = Panel.new()
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style = StyleBoxFlat.new()
+	style.bg_color = Color("#d0af73")
+	style.border_color = Color("#8d7043")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(3)
+	strip.add_theme_stylebox_override("panel",style)
+	place(strip,parent,xy,dimensions)
+	return strip
+
+func paper_caption(parent: Control, text: String, xy: Vector2, dimensions: Vector2, font_size: int = 12) -> Label:
+	var label = label_for(text,font_size)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_color_override("font_color",Color("#482c16"))
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place(label,parent,xy,dimensions)
+	return label
+
+func reference_icon(parent: Control, tex: Texture2D, xy: Vector2, dimensions: Vector2, caption: String, action: String, cb: Callable) -> TextureButton:
+	var btn = image_button(parent,tex,xy,dimensions,cb,action)
+	btn.set_meta("menu_icon",true)
+	paper_caption(parent,caption,xy+Vector2(-4,dimensions.y+1),Vector2(dimensions.x+8,23),12)
+	return btn
+
+func feed_rat(i: int) -> void:
+	if raiding or i < 0 or i >= data["rats"].size():
+		return
+	selected = i
+	feed()
+
+func show_roster() -> void:
+	if raid_busy or raiding:
+		return
+	restore_energy()
+	if int(data.get("energy",ENERGY_MAX)) <= 0:
+		notify("Энергия закончилась. Восстанавливается со временем.")
+		return
+	raid_party.clear()
+	for i in range(data["rats"].size()):
+		var r: Dictionary = data["rats"][i]
+		if not injured(r) and not bool(r["hungry"]):
+			raid_party.append(i)
+		if raid_party.size() == 5:
+			break
+	if raid_party.is_empty():
+		notify("Нет готовых к набегу крыс.")
+		return
+	roster_open = true
+	panel_open = false
+	refresh()
+
+func toggle_party(i: int) -> void:
+	if raid_party.has(i):
+		raid_party.erase(i)
+	elif raid_party.size() < 5:
+		raid_party.append(i)
+	refresh()
+
+func cancel_roster() -> void:
+	roster_open = false
+	refresh()
+
+func draw_roster() -> void:
+	var veil = ColorRect.new()
+	veil.color = Color(0,0,0,0.8)
+	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	place(veil,field,Vector2.ZERO,Vector2(960,540))
+	var heading = decorative_text("Выбери крыс для набега",22)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place(heading,field,Vector2(270,162),Vector2(420,34))
+	var rats: Array = data["rats"]
+	for i in range(mini(rats.size(),10)):
+		var r: Dictionary = rats[i]
+		var xy = Vector2(260+(i%5)*90,205+int(i/5)*92)
+		var frame = Panel.new()
+		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.add_theme_stylebox_override("panel",button_style(Color("#a68d62"),Color("#e9d7af") if raid_party.has(i) else Color("#675741"),4))
+		place(frame,field,xy,Vector2(76,85))
+		var portrait = image_button(field,rat_texture(r),xy+Vector2(6,5),Vector2(64,62),toggle_party.bind(i),"Отряд %s" % i)
+		portrait.disabled = injured(r) or bool(r["hungry"])
+		var tag = decorative_text(("✓ " if raid_party.has(i) else "")+str(r["level"]),18)
+		tag.modulate = Color("#78f453") if raid_party.has(i) else Color.WHITE
+		place(tag,field,xy+Vector2(11,60),Vector2(65,23))
+	var start = image_button(field,GO_BUTTON,Vector2(410,410),Vector2(140,67),go_raid,"Начать набег")
+	start.disabled = raid_party.is_empty()
+	var title = decorative_text("Вперёд!",20)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	place(title,field,Vector2(410,428),Vector2(140,33))
+	image_button(field,BACK_BUTTON,Vector2(865,440),Vector2(70,70),cancel_roster,"Отмена")
 
 func build_ui() -> void:
 	var black = ColorRect.new()
@@ -392,10 +541,10 @@ func build_ui() -> void:
 		var tile = Control.new()
 		tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		# Save the resource order used by the gameplay tests, but match the video layout.
-		var xx: float = [375.0,221.0,530.0,790.0][i]
-		place(tile,hud,Vector2(xx,0),Vector2(155,48))
+		var xx: float = [339.0,174.0,514.0,790.0][i]
+		place(tile,hud,Vector2(xx,0),Vector2(165,56))
 		if i < 2:
-			picture(tile,CHEESE_PANEL if i == 0 else BUCKS_PANEL,Vector2(0,0),Vector2(132,47))
+			picture(tile,CHEESE_PANEL if i == 0 else BUCKS_PANEL,Vector2(0,0),Vector2(165,56))
 		elif i == 2:
 			var plaque = Panel.new()
 			plaque.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -406,11 +555,11 @@ func build_ui() -> void:
 			tile.hide()
 		var amount = decorative_text("0",20)
 		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		place(amount,tile,Vector2(45,8),Vector2(82,34))
+		place(amount,tile,Vector2(59,12),Vector2(97,34))
 		resource_labels.append(amount)
 	header = decorative_text("",15)
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	place(header,hud,Vector2(4,4),Vector2(200,40))
+	place(header,hud,Vector2(22,18),Vector2(100,40))
 	rat_panel = Panel.new()
 	rat_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rat_panel.add_theme_stylebox_override("panel",panel_style())
@@ -538,7 +687,7 @@ func refresh() -> void:
 	page = int(selected / 6)
 	draw_room()
 	update_music()
-	header.text = "★ " + str(int(data.get("xp",0))/100) if not raiding else ""
+	header.text = "♛ " + str(1+int(int(data.get("xp",0))/100)) if not raiding else ""
 	rat_panel.visible = panel_open and not raiding
 	var values = ["cheese","bucks","souls","elixirs"]
 	for i in range(4):
@@ -555,6 +704,12 @@ func refresh() -> void:
 		draw_raid()
 	else:
 		draw_home()
+		if roster_open:
+			# Remove clickable home controls while the selection overlay is active.
+			for node in get_tree().get_nodes_in_group("touch_action"):
+				if node is BaseButton and field.is_ancestor_of(node):
+					node.disabled = true
+			draw_roster()
 		var r: Dictionary = rats[selected]
 		profile_pic.texture = rat_texture(r)
 		profile_title.text = TYPES[int(r["kind"])] + "  •  ур. " + str(r["level"])
@@ -578,23 +733,47 @@ func refresh() -> void:
 
 func draw_home() -> void:
 	var rats: Array = data["rats"]
-	var spots = [Vector2(402,232),Vector2(486,220),Vector2(355,322),Vector2(420,343),Vector2(565,364),Vector2(625,378)]
-	for i in range(page*6,mini(page*6+6,rats.size())):
+	var spots = [Vector2(441,292),Vector2(560,327),Vector2(705,229),Vector2(400,370),Vector2(610,234),Vector2(790,342)]
+	var start_index: int = page*6+home_room*3
+	var end_index: int = mini(start_index+3,rats.size())
+	for i in range(start_index,end_index):
 		var r: Dictionary = rats[i]
-		var point: Vector2 = spots[i-page*6]
-		var pic = image_button(field,rat_texture(r),point-Vector2(51,64),Vector2(102,112),select_rat.bind(i),"Крыса %s" % i)
+		var point: Vector2 = spots[i-start_index]
+		var pic = image_button(field,rat_texture(r),point-Vector2(47,64),Vector2(94,112),select_rat.bind(i),"Крыса %s" % i)
 		rat_nodes[i] = pic
-		animate_rat(pic,i,not injured(r),not panel_open or i != selected)
-	var attack_button = image_button(field,ATTACK_ICON,Vector2(90,388),Vector2(130,124),go_raid,"Набег")
+		animate_rat(pic,i,not injured(r),not bool(r["hungry"]) and (not panel_open or i != selected))
+		if bool(r["hungry"]) and not injured(r):
+			var bubble = Panel.new()
+			bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var cloud = StyleBoxFlat.new()
+			cloud.bg_color = Color("#f8f4e4")
+			cloud.set_corner_radius_all(23)
+			bubble.add_theme_stylebox_override("panel",cloud)
+			place(bubble,field,point+Vector2(-30,-112),Vector2(60,47))
+			image_button(field,CHEESE_ONE,point+Vector2(-19,-110),Vector2(38,35),feed_rat.bind(i),"Покормить %s" % i)
+			paper_caption(field,"×%s" % r["level"],point+Vector2(-27,-83),Vector2(54,22),13)
+			var dot = label_for("●",10)
+			place(dot,field,point+Vector2(-2,-66),Vector2(18,16))
+		elif injured(r):
+			var wound = decorative_text("✚",21)
+			wound.modulate = Color("#ff785a")
+			place(wound,field,point+Vector2(-8,-92),Vector2(30,26))
+	wood_strip(field,Vector2(120,500),Vector2(216,40))
+	var attack_button = image_button(field,ATTACK_ICON,Vector2(124,412),Vector2(114,104),show_roster,"Набег")
 	attack_button.set_meta("menu_icon",true)
-	var attack_caption = decorative_text("Атаковать!",17)
-	attack_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	place(attack_caption,field,Vector2(92,512),Vector2(126,26))
-	icon_action(field,LIST_ICON,Vector2(13,466),Vector2(60,58),"Крысы",toggle_rat_panel)
-	icon_action(field,PROPERTIES,Vector2(545,451),Vector2(62,60),"Умения",open_skills)
-	icon_action(field,COLLECTION_ICON,Vector2(621,451),Vector2(62,60),"Коллекция",open_collection)
-	icon_action(field,SHOP_ICON,Vector2(697,451),Vector2(62,60),"Магазин",open_shop)
-	icon_action(field,BARREL,Vector2(773,451),Vector2(62,60),"Сундук",daily)
+	paper_caption(field,"Атаковать!",Vector2(124,512),Vector2(115,25),15)
+	energy_bar = decorative_text("⚡ 10/10",19)
+	place(energy_bar,field,Vector2(246,506),Vector2(90,30))
+	update_energy_labels()
+	wood_strip(field,Vector2(576,500),Vector2(378,40))
+	reference_icon(field,LIST_ICON,Vector2(582,455),Vector2(55,51),"Крысы","Крысы",toggle_rat_panel)
+	reference_icon(field,PROPERTIES,Vector2(644,455),Vector2(55,51),"Умения","Умения",open_skills)
+	reference_icon(field,COLLECTION_ICON,Vector2(706,455),Vector2(55,51),"Коллекции","Коллекция",open_collection)
+	reference_icon(field,SHOP_ICON,Vector2(768,455),Vector2(55,51),"Магазин","Магазин",open_shop)
+	reference_icon(field,BARREL,Vector2(830,455),Vector2(55,51),"Сундук","Сундук",daily)
+	reference_icon(field,FORWARD_ICON,Vector2(892,455),Vector2(55,51),"Комната","Комната",switch_room.bind(1 if home_room == 0 else -1))
+	var sound_button = button_for("♪",toggle_sound)
+	place(sound_button,field,Vector2(12,476),Vector2(65,49))
 	var pending: int = int(data.get("pending_cheese",0))
 	if pending > 0:
 		if loot_open:
@@ -618,7 +797,14 @@ func draw_home() -> void:
 	if rats.size() > 6:
 		var prev = image_button(field,FORWARD_ICON,Vector2(175,290),Vector2(45,42),change_page.bind(-1),"◀")
 		prev.flip_h = true
-		image_button(field,FORWARD_ICON,Vector2(695,290),Vector2(45,42),change_page.bind(1),"▶")
+		image_button(field,FORWARD_ICON,Vector2(895,290),Vector2(45,42),change_page.bind(1),"▶")
+
+func toggle_sound() -> void:
+	sound_on = not sound_on
+	room_music.volume_db = -18.0 if sound_on else -80.0
+	raid_music.volume_db = -18.0 if sound_on else -80.0
+	heal_audio.volume_db = -12.0 if sound_on else -80.0
+	notify("Звук включён" if sound_on else "Звук выключен")
 
 func open_skills() -> void:
 	panel_open = true
@@ -642,18 +828,20 @@ func close_menu() -> void:
 
 func draw_raid() -> void:
 	var rats: Array = data["rats"]
-	for i in range(6):
-		var positions = [Vector2(155,126),Vector2(286,170),Vector2(330,260),Vector2(564,181),Vector2(665,234),Vector2(798,346)]
-		var guard = picture(field,BLACK,positions[i],Vector2(89,93))
+	for i in range(4):
+		var positions = [Vector2(295,278),Vector2(412,337),Vector2(752,280),Vector2(817,335)]
+		var guard_art = [ANGEL,WOUNDED,BLACK,GRAY]
+		var guard = picture(field,guard_art[i],positions[i],Vector2(92,100))
 		guard.flip_h = i%2 == 0
 		guard.pivot_offset = guard.size*0.5
 		var sway = guard.create_tween().set_loops()
 		sway.tween_property(guard,"rotation",0.035,0.8+i*0.1)
 		sway.tween_property(guard,"rotation",-0.035,0.8+i*0.1)
-		if i == 4:
+		if i == 2:
 			raid_enemy = guard
-	for i in range(raid_page*5,mini(raid_page*5+5,rats.size())):
-		var y: float = 72.0 + (i-raid_page*5)*76
+	for slot in range(raid_party.size()):
+		var i: int = raid_party[slot]
+		var y: float = 49.0 + slot*77
 		var frame = Panel.new()
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_theme_stylebox_override("panel",button_style(Color("#ae9871"),Color("#f1dbab"),4))
@@ -663,32 +851,33 @@ func draw_raid() -> void:
 		badge.modulate = Color("#7dff5e") if raid_used.has(i) else Color("#ffce93")
 		place(badge,field,Vector2(47,y+44),Vector2(31,28))
 		portrait.disabled = raid_used.has(i) or injured(rats[i]) or bool(rats[i]["hungry"])
-	if rats.size() > 5:
-		place(button_for("◀",change_raid_page.bind(-1)),field,Vector2(9,454),Vector2(38,38))
-		place(button_for("▶",change_raid_page.bind(1)),field,Vector2(49,454),Vector2(38,38))
+	
 	for i in range(raid_points.size()):
 		if raid_taken.has(i):
 			continue
-		var art = [CHEESE_ONE,CHEESE_TWO,CHEESE_THREE]
+		var art = [CHEESE_ONE,CHEESE_TWO,CHEESE_THREE,CHEESE_FOUR,CHEESE_FIVE]
 		var p: Vector2 = raid_points[i]
 		var marker = Panel.new()
 		marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		marker.add_theme_stylebox_override("panel",button_style(Color(0.1,0.1,0.1,0.1),Color("#ad3030") if i == raid_target else Color("#889a9d"),3))
-		place(marker,field,p+Vector2(-13,34),Vector2(83,27))
-		var goal = image_button(field,art[i%3],p,Vector2(60,60),choose_target.bind(i),"Цель %s" % i)
+		place(marker,field,p+Vector2(-8,48),Vector2(83,27))
+		marker.modulate = Color(0.55,1.0,0.45,0.8) if raid_target >= 0 else Color(1,1,1,0.35)
+		var goal = image_button(field,art[i],p,Vector2(72,73),choose_target.bind(i),"Цель %s" % i)
 		raid_buttons[i] = goal
 		var number = decorative_text(str(raid_values[i]),17)
 		place(number,field,p+Vector2(25,49),Vector2(29,22))
-	var back = image_button(field,BACK_BUTTON,Vector2(765,394),Vector2(128,115),go_home,"Вернуться в логово")
+	wood_strip(field,Vector2(870,500),Vector2(82,40))
+	var back = image_button(field,BACK_BUTTON,Vector2(862,432),Vector2(90,81),go_home,"Вернуться в логово")
 	back.set_meta("menu_icon",true)
 	var back_caption = decorative_text("Назад",17)
 	back_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	place(back_caption,field,Vector2(765,510),Vector2(128,26))
-	var loot = picture(field,BARREL,Vector2(867,281),Vector2(68,73))
+	place(back_caption,field,Vector2(860,510),Vector2(94,26))
+	var loot = picture(field,BARREL,Vector2(864,278),Vector2(80,85))
 	var total = decorative_text(str(raid_cheese),22)
 	place(total,field,loot.position+Vector2(23,56),Vector2(54,27))
-	var info = decorative_text("Вражеское логово",16)
-	place(info,field,Vector2(718,57),Vector2(220,28))
+	var remaining = decorative_text(str(raid_party.size()-raid_used.size()),21)
+	place(remaining,field,Vector2(18,469),Vector2(50,36))
+	picture(field,ATTACK_PANEL,Vector2(22,452),Vector2(58,62))
 	if raid_target >= 0 and not raid_taken.has(raid_target) and not raid_used.has(selected):
 		draw_target_card()
 
@@ -727,7 +916,7 @@ func change_raid_page(delta: int) -> void:
 
 func can_raid(i: int) -> bool:
 	var r: Dictionary = data["rats"][i]
-	return not raid_used.has(i) and not injured(r) and not bool(r["hungry"])
+	return (not raiding or raid_party.has(i)) and not raid_used.has(i) and not injured(r) and not bool(r["hungry"])
 
 func select_raid_rat(i: int) -> void:
 	if raid_busy or not can_raid(i):
@@ -755,7 +944,7 @@ func choose_target(i: int) -> void:
 	refresh()
 
 func select_rat(i: int) -> void:
-	if raid_busy or raiding:
+	if raid_busy or raiding or roster_open:
 		return
 	selected = i
 	menu_mode = ""
@@ -771,24 +960,24 @@ func done(text: String) -> void:
 	notify(text)
 
 func go_raid() -> void:
-	if raid_busy or raiding:
+	if raid_busy or raiding or raid_party.is_empty():
+		return
+	restore_energy()
+	if int(data.get("energy",ENERGY_MAX)) <= 0:
+		notify("Недостаточно энергии.")
 		return
 	raid_used.clear()
 	raid_taken.clear()
 	raid_target = -1
 	raid_cheese = 0
 	raid_page = 0
-	var found: bool = false
-	for i in range(data["rats"].size()):
-		if can_raid(i):
-			selected = i if not can_raid(selected) else selected
-			found = true
-			break
-	if not found:
-		notify("Нет готовых к набегу крыс. Покорми или вылечи их.")
-		return
+	selected = raid_party[0]
+	data["energy"] = int(data.get("energy",ENERGY_MAX))-1
+	if int(data["energy"]) == ENERGY_MAX-1:
+		data["energy_at"] = int(Time.get_unix_time_from_system())
 	raid_result = false
 	panel_open = false
+	roster_open = false
 	raiding = true
 	done("Выбери кусочек сыра и крысу.")
 
@@ -799,6 +988,7 @@ func go_home() -> void:
 	raid_result = false
 	raid_target = -1
 	panel_open = false
+	roster_open = false
 	menu_mode = ""
 	done("Ты вернулся в логово. Собери добычу из бочки.")
 
